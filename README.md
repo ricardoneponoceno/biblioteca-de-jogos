@@ -1,4 +1,8 @@
-# 🎮 GameLib - Biblioteca de Jogos Pessoal
+<div align="center">
+  <img src="frontend/zeralogg-logo.svg" alt="ZeraLogg" width="320" />
+</div>
+
+<h1 align="center">ZeraLogg</h1>
 
 <div align="center">
   <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
@@ -10,9 +14,9 @@
 
 <br />
 
-Uma aplicação Full-Stack desenvolvida para catalogar, gerenciar e exibir uma biblioteca pessoal de games. O sistema automatiza a busca de informações cruciais (como tempo de jogo, nota no Metacritic e capas) integrando-se a APIs externas e realizando web scraping seguro.
+**ZeraLogg** é uma aplicação Full-Stack desenvolvida para catalogar, gerenciar e acompanhar sua biblioteca pessoal e familiar de games. O sistema automatiza a busca de informações cruciais (como tempo de jogo, nota no Metacritic, gêneros e capas) integrando-se a APIs externas e oferecendo tracker individual de progresso.
 
-> **Acesse o projeto em produção:** [https://games.laricks.com.br](https://games.laricks.com.br)
+> **Acesse o ZeraLogg em produção:** [https://games.laricks.com.br](https://games.laricks.com.br)
 
 ---
 
