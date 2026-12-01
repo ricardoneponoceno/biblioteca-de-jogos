@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 96" role="img" aria-label="ZeraLogg">
+  <rect width="380" height="96" rx="16" fill="#13111C" />
+  <g transform="translate(10, -2)">
+    <polygon points="24,18 71,18 57,32 24,32" fill="#8B5CF6" />
+    <polygon points="55,68 88,68 88,82 41,82" fill="#8B5CF6" />
+    <polygon points="78,18 88,18 88,28 34,82 12,60 22,50 34,62" fill="#10B981" />
+  </g>
+  <text x="116" y="65" font-family="'Plus Jakarta Sans', 'Outfit', system-ui, -apple-system, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.2">
+    <tspan fill="#F8FAFC">ZeraLo</tspan><tspan fill="#10B981">gg</tspan>
+  </text>
+</svg>
