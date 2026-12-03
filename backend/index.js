@@ -44,7 +44,7 @@ app.use(express.json({ limit: '512kb' }));
 // --- ROTAS ---
 
 app.get('/', (req, res) => {
-  res.send('API da Biblioteca de Jogos está a funcionar!');
+  res.send('API da Biblioteca de Jogos está funcionando!');
 });
 
 app.get('/config', (req, res) => {

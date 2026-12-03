@@ -1544,14 +1544,14 @@
 
       return (
         <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
-          <header className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4">
-            <div className="text-center sm:text-left">
-              <h1 className="flex items-center justify-center sm:justify-start">
-                <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
-                  <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
-                </a>
-              </h1>
-              {usuarioUsername && (
+          {usuarioUsername && (
+            <header className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4">
+              <div className="text-center sm:text-left">
+                <h1 className="flex items-center justify-center sm:justify-start">
+                  <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
+                    <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
+                  </a>
+                </h1>
                 <p className="text-zl-muted mt-2">
                   {Object.values(filters).some(v => v !== '') ? (
                     <span>Exibindo <span className="font-bold text-zl-accent">{cardItems.length}</span> de <span className="font-bold text-zl-accent">{modo === 'biblioteca' ? biblioteca.length : totalItems}</span> itens{modo === 'catalogo' ? ' no catálogo' : modo === 'importacao' ? ' pendentes' : ` (${totalJogosComPosse} na biblioteca${totalSemPosse > 0 ? ` + ${totalSemPosse} sem posse` : ''})`}.</span>
@@ -1562,27 +1562,26 @@
                     </span>
                   )}
                 </p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3">
-              {!usuarioUsername && (
-                <button onClick={() => setIsAuthModalOpen(true)} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Entrar</button>
-              )}
-              {modo === 'biblioteca' && isAdmin && <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver catálogo completo</button>}
-              {modo === 'biblioteca' && usuarioUsername && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
-              {modo === 'biblioteca' && usuarioUsername && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
-              {modo === 'biblioteca' && usuarioUsername && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
-              {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
-              {/* Sanduíche à direita de tudo — abre o menuzinho de conta
-                  (avatar + username + sair). "Adicionar" fica à esquerda dele
-                  por ordem no DOM (flex row, sem rtl). */}
-              {usuarioUsername && <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />}
-            </div>
-          </header>
+              </div>
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3">
+                {modo === 'biblioteca' && isAdmin && <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver catálogo completo</button>}
+                {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
+                {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
+                {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
+                {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
+                {/* Sanduíche à direita de tudo — abre o menuzinho de conta
+                    (avatar + username + sair). "Adicionar" fica à esquerda dele
+                    por ordem no DOM (flex row, sem rtl). */}
+                <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />
+              </div>
+            </header>
+          )}
 
           {!usuarioUsername ? (
             <div className="flex flex-col items-center justify-center mt-20 text-center text-zl-muted">
-              <ZeraLoggLogo iconHeight={42} sizeClass="text-3xl sm:text-4xl" className="mb-4" />
+              <h1 className="mb-4">
+                <ZeraLoggLogo iconHeight={42} sizeClass="text-3xl sm:text-4xl" />
+              </h1>
               <p className="text-lg sm:text-xl mb-6 max-w-md">Faça login para acompanhar sua biblioteca e progresso de jogos no ZeraLogg.</p>
               <button onClick={() => setIsAuthModalOpen(true)} className="px-6 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-lg transition-colors">Entrar</button>
             </div>
