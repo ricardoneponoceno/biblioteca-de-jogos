@@ -429,19 +429,25 @@
           const generoIds = allGeneros.filter(g => jogo.generos && jogo.generos.includes(g.name)).map(g => g.id);
           setFormData(Object.assign({}, emptyForm, jogo, { lancamento: lancamentoFormatado, gameplay_horas: gameplayEmHoras, generos: generoIds }));
         } else {
-          setFormData(Object.assign({}, emptyForm, { titulo: tituloInicial || '', plataforma: plataformaInicial || '' }));
+          setFormData(Object.assign({}, emptyForm, { titulo: (tituloInicial || '').trim(), plataforma: plataformaInicial || '' }));
         }
-      }, [jogo, allGeneros]);
+      }, [jogo, allGeneros, tituloInicial, plataformaInicial]);
 
       useEffect(() => { setTimeout(() => { if (titleInputRef.current) titleInputRef.current.focus(); }, 100); }, []);
 
-      // Vindo da resolução de uma importação pendente (Fase 4f da #4): o título já
-      // é conhecido, então busca sozinho ao abrir — sem isso, precisaria clicar em
-      // "Buscar" manualmente pra achar o candidato certo na fonte.
+      // Issue #38: ao cadastrar via "Não encontrei, cadastrar jogo novo" (tanto
+      // de AdicionarPosseModal quanto de ResolverImportacaoModal), pré-preenche
+      // a busca e já consulta a RAWG; no modo edição, apenas pré-preenche o
+      // campo de busca com jogo.titulo sem disparar busca automática.
       useEffect(() => {
-        if (!jogo && tituloInicial) {
-          setQuery(tituloInicial);
-          runSearch(tituloInicial);
+        if (jogo) {
+          if (jogo.titulo) setQuery(jogo.titulo);
+        } else if (tituloInicial) {
+          const tituloLimpo = tituloInicial.trim();
+          if (tituloLimpo) {
+            setQuery(tituloLimpo);
+            runSearch(tituloLimpo);
+          }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
@@ -752,7 +758,7 @@
     // pelo fluxo de adicionar posse quanto pela resolução de importações
     // pendentes (Fase 4f da #4). Self-contained: gerencia sua própria busca,
     // só avisa o pai via onSelect quando um candidato é escolhido.
-    function BuscaJogoExistente({ onSelect, queryInicial }) {
+    function BuscaJogoExistente({ onSelect, queryInicial, onQueryChange }) {
       const [query, setQuery] = useState(queryInicial || '');
       const [results, setResults] = useState([]);
       const [searching, setSearching] = useState(false);
@@ -781,7 +787,11 @@
           <input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const valor = e.target.value;
+              setQuery(valor);
+              if (onQueryChange) onQueryChange(valor);
+            }}
             placeholder="Buscar jogo no catálogo..."
             className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand"
           />
@@ -811,6 +821,7 @@
 
     function AdicionarPosseModal({ onAdded, onCancel, onCadastrarNovo, plataformas, jogoInicial }) {
       const [selectedJogo, setSelectedJogo] = useState(jogoInicial || null);
+      const [termoBusca, setTermoBusca] = useState('');
       const [possuiJogo, setPossuiJogo] = useState(true);
       const [plataformaId, setPlataformaId] = useState('');
       const [dataAquisicao, setDataAquisicao] = useState('');
@@ -853,8 +864,12 @@
             <div className="p-6 overflow-y-auto space-y-4 flex-grow">
               {!selectedJogo ? (
                 <React.Fragment>
-                  <BuscaJogoExistente onSelect={(j) => { setSelectedJogo(j); setSaveError(''); }} />
-                  <button type="button" onClick={onCadastrarNovo} className="w-full text-sm text-zl-brand hover:underline pt-2">
+                  <BuscaJogoExistente
+                    queryInicial={termoBusca}
+                    onQueryChange={setTermoBusca}
+                    onSelect={(j) => { setSelectedJogo(j); setSaveError(''); }}
+                  />
+                  <button type="button" onClick={() => onCadastrarNovo(termoBusca.trim())} className="w-full text-sm text-zl-brand hover:underline pt-2">
                     Não encontrei, cadastrar jogo novo
                   </button>
                 </React.Fragment>
@@ -1240,6 +1255,7 @@
     // pro GameFormModal de sempre (pré-preenchido, ver GameFormModal). Não
     // pergunta plataforma/data: já são conhecidas, vieram da importação.
     function ResolverImportacaoModal({ pendente, onResolvido, onCancel, onCadastrarNovo }) {
+      const [termoBusca, setTermoBusca] = useState(pendente.titulo || '');
       const [resolvendo, setResolvendo] = useState(false);
       const [erro, setErro] = useState('');
 
@@ -1267,8 +1283,8 @@
                 <div className="text-zl-accent text-sm animate-pulse">Resolvendo...</div>
               ) : (
                 <React.Fragment>
-                  <BuscaJogoExistente queryInicial={pendente.titulo} onSelect={(j) => resolver(j.id)} />
-                  <button type="button" onClick={onCadastrarNovo} className="w-full text-sm text-zl-brand hover:underline pt-2">
+                  <BuscaJogoExistente queryInicial={pendente.titulo} onQueryChange={setTermoBusca} onSelect={(j) => resolver(j.id)} />
+                  <button type="button" onClick={() => onCadastrarNovo(termoBusca.trim() || pendente.titulo)} className="w-full text-sm text-zl-brand hover:underline pt-2">
                     Não encontrei, cadastrar jogo novo
                   </button>
                 </React.Fragment>
@@ -1317,6 +1333,7 @@
       // pra completar o passo da posse (plataforma + data).
       const [novoJogoParaPosse, setNovoJogoParaPosse] = useState(false);
       const [jogoParaPosseInicial, setJogoParaPosseInicial] = useState(null);
+      const [tituloInicialNovoJogo, setTituloInicialNovoJogo] = useState('');
       const [isAdmin, setIsAdmin] = useState(() => {
         const token = localStorage.getItem('gameLibToken');
         const payload = token && decodeJwt(token);
@@ -1435,7 +1452,7 @@
            const res = await axios.post(`${BACKEND_URL}/jogos`, data);
            jogoCriado = res.data;
         }
-        setIsModalOpen(false); setEditingGame(null);
+        setIsModalOpen(false); setEditingGame(null); setTituloInicialNovoJogo('');
         if (jogoCriado && novoJogoParaPosse) {
           setJogoParaPosseInicial(jogoCriado);
           setIsAddModalOpen(true);
@@ -1651,7 +1668,7 @@
                       <GameCard
                         key={item.posse_id ? `posse-${item.posse_id}` : `jogo-${item.id}`}
                         jogo={item}
-                        onEdit={(j)=>{setNovoJogoParaPosse(false);setEditingGame(j);setIsModalOpen(true);}}
+                        onEdit={(j)=>{setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');setEditingGame(j);setIsModalOpen(true);}}
                         onEditLog={(j)=>setEditingLogGame(j)}
                         onDelete={handleDeleteCard}
                         isAdmin={isAdmin && modo === 'catalogo'}
@@ -1667,10 +1684,10 @@
           {isModalOpen && (
             <GameFormModal
               jogo={editingGame}
-              tituloInicial={pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.titulo : undefined}
+              tituloInicial={tituloInicialNovoJogo || (pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.titulo : undefined)}
               plataformaInicial={pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.plataforma_nome : undefined}
               onSave={handleSaveGame}
-              onCancel={()=>{setIsModalOpen(false);setEditingGame(null);setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);}}
+              onCancel={()=>{setIsModalOpen(false);setEditingGame(null);setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');}}
               apiConfig={apiConfig}
               allGeneros={allGeneros}
             />
@@ -1690,7 +1707,7 @@
               jogoInicial={jogoParaPosseInicial}
               onAdded={() => { setIsAddModalOpen(false); setJogoParaPosseInicial(null); fetchBiblioteca(true); }}
               onCancel={() => { setIsAddModalOpen(false); setJogoParaPosseInicial(null); }}
-              onCadastrarNovo={() => { setIsAddModalOpen(false); setNovoJogoParaPosse(true); setEditingGame(null); setIsModalOpen(true); }}
+              onCadastrarNovo={(titulo) => { setIsAddModalOpen(false); setNovoJogoParaPosse(true); setPendenteParaResolverAposCadastro(null); setTituloInicialNovoJogo((titulo || '').trim()); setEditingGame(null); setIsModalOpen(true); }}
             />
           )}
           {isImportarSteamOpen && (
@@ -1705,7 +1722,7 @@
               pendente={resolvendoPendente}
               onResolvido={() => { setResolvendoPendente(null); fetchPendentes(true); }}
               onCancel={() => setResolvendoPendente(null)}
-              onCadastrarNovo={() => { setPendenteParaResolverAposCadastro(resolvendoPendente); setResolvendoPendente(null); setEditingGame(null); setIsModalOpen(true); }}
+              onCadastrarNovo={(titulo) => { const tituloFinal = (titulo || '').trim() || resolvendoPendente.titulo; setPendenteParaResolverAposCadastro(resolvendoPendente); setNovoJogoParaPosse(false); setTituloInicialNovoJogo(tituloFinal); setResolvendoPendente(null); setEditingGame(null); setIsModalOpen(true); }}
             />
           )}
         </div>
