@@ -940,7 +940,7 @@
     function LogJogoModal({ jogo, plataformas, onSaved, onCancel }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const temLogExistente = !!jogo.log_status;
-      const [status, setStatus] = useState(jogo.log_status || 'em_andamento');
+      const [status, setStatus] = useState(jogo.log_status || 'concluido');
       const [plataformaId, setPlataformaId] = useState(
         jogo.log_plataforma_id || jogo.plataforma_id || ''
       );
