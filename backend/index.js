@@ -1181,6 +1181,7 @@ const COLUNAS_JOGO_SQL = `
   l.data_inicio AS log_data_inicio,
   l.data_termino AS log_data_termino,
   l.comentarios AS log_comentarios,
+  ml.status AS meu_log_status,
   (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos,
   (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') AS total_comentarios
 `;
@@ -1223,6 +1224,7 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
          JOIN jogos j ON j.id = bd.jogo_id
          JOIN plataformas pl ON pl.id = bd.plataforma_id
          LEFT JOIN logs_jogo l ON l.jogo_id = bd.jogo_id AND l.usuario_id = $1
+         LEFT JOIN logs_jogo ml ON ml.jogo_id = bd.jogo_id AND ml.usuario_id = $2
          ORDER BY j.titulo ASC`,
         [donoId, req.usuario.id]
       );
@@ -1250,8 +1252,9 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
        JOIN jogos j ON j.id = ip.jogo_id
        LEFT JOIN plataformas pl ON pl.id = ip.plataforma_id
        LEFT JOIN logs_jogo l ON l.jogo_id = ip.jogo_id AND l.usuario_id = $1
+       LEFT JOIN logs_jogo ml ON ml.jogo_id = ip.jogo_id AND ml.usuario_id = $2
        ORDER BY j.titulo ASC`,
-      [donoId]
+      [donoId, req.usuario.id]
     );
     res.status(200).json(result.rows);
   } catch (err) {

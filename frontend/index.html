@@ -225,6 +225,38 @@
       };
     }
 
+    // Issue #42: helpers da proteção contra spoilers nos comentários
+    function obterDataLocalHoje() {
+      const agora = new Date();
+      const ano = agora.getFullYear();
+      const mes = String(agora.getMonth() + 1).padStart(2, '0');
+      const dia = String(agora.getDate()).padStart(2, '0');
+      return `${ano}-${mes}-${dia}`;
+    }
+
+    function precisaAlertaSpoiler(meuLog, comentarios) {
+      if (meuLog && meuLog.status === 'concluido') return false;
+      return Array.isArray(comentarios) && comentarios.some((c) => !c.eh_meu);
+    }
+
+    async function marcarJogoComoConcluido(jogoId, meuLog) {
+      const dataInicio = meuLog && meuLog.data_inicio ? String(meuLog.data_inicio).split('T')[0] : null;
+      const dataTermino = meuLog && meuLog.data_termino ? String(meuLog.data_termino).split('T')[0] : obterDataLocalHoje();
+      const payload = {
+        status: 'concluido',
+        plataforma_id: meuLog && meuLog.plataforma_id ? meuLog.plataforma_id : null,
+        nota: meuLog && meuLog.nota !== null && meuLog.nota !== undefined ? meuLog.nota : null,
+        progresso_minutos: meuLog && meuLog.progresso_minutos !== null && meuLog.progresso_minutos !== undefined ? meuLog.progresso_minutos : null,
+        data_inicio: dataInicio,
+        data_termino: dataTermino,
+        comentarios: meuLog && meuLog.comentarios ? meuLog.comentarios : null,
+      };
+      const res = await axios.put(`${BACKEND_URL}/logs-jogo/${jogoId}`, payload);
+      return Object.assign({}, meuLog || {}, res.data, {
+        plataforma_nome: (meuLog && meuLog.plataforma_nome) || null,
+      });
+    }
+
     // Usado em toda miniatura de capa que pode vir de fonte externa (Steam,
     // RAWG, HLTB) — cai num placeholder se a URL não carregar.
     const capaFallback = (e) => { e.target.onerror = null; e.target.src = 'https://placehold.co/100x140/1C1929/F8FAFC?text=?'; };
@@ -284,7 +316,7 @@
     // "duplicado na família".
     const contaDonos = (jogo) => new Set((jogo.donos || []).map(d => d.usuario_id)).size;
 
-    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly }) {
+    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly, ocultarPreviewComentario }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const totalComentarios = Number(jogo.total_comentarios || 0);
 
@@ -432,7 +464,25 @@
               </div>
             )}
             {jogo.log_comentarios && (
-              onOpenComments ? (
+              ocultarPreviewComentario ? (
+                onOpenComments ? (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onOpenComments(jogo); }}
+                    className="w-full text-left text-[10px] sm:text-xs text-zl-muted hover:text-zl-text mb-2 bg-zl-bg/75 hover:bg-zl-bg px-2 py-1.5 rounded border border-white/10 hover:border-zl-brand/50 transition-colors cursor-pointer flex items-center gap-1.5"
+                    title="Comentário oculto para evitar spoilers — clique para abrir"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5 flex-shrink-0 text-amber-400/90" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                    </svg>
+                    <span className="truncate italic">Comentário oculto (pode conter spoilers)</span>
+                  </button>
+                ) : (
+                  <p className="text-[10px] sm:text-xs text-zl-muted italic mb-2 bg-zl-bg/75 px-2 py-1.5 rounded border border-white/10 flex items-center gap-1.5">
+                    <span className="truncate">Comentário oculto (pode conter spoilers)</span>
+                  </p>
+                )
+              ) : onOpenComments ? (
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); onOpenComments(jogo); }}
@@ -1320,8 +1370,74 @@
       );
     }
 
+    // Issue #42: Pop-up de aviso de spoilers quando o usuário ainda não concluiu
+    // o jogo e existem comentários de outros usuários.
+    function SpoilerComentariosModal({ onAbrirMesmoAssim, onMarcarConcluidoEAbrir, onCancelar, salvando, erro }) {
+      useEffect(() => {
+        const handleKeyDown = (e) => {
+          if (e.key === 'Escape' && !salvando) onCancelar();
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+      }, [onCancelar, salvando]);
+
+      return (
+        <div
+          className="modal-backdrop p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="spoiler-modal-title"
+          onClick={() => { if (!salvando) onCancelar(); }}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-zl-surface/95 backdrop-blur-xl text-zl-text border border-white/15 shadow-2xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="spoiler-modal-title" className="text-lg sm:text-xl font-semibold text-zl-text leading-snug px-1">
+              Os comentários podem conter spoilers do jogo.
+            </h3>
+
+            {erro && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-red-600/20 border border-red-600/35 text-red-300 text-xs">
+                {erro}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={onAbrirMesmoAssim}
+                disabled={salvando}
+                className="w-full py-3.5 px-5 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-50 text-zl-text text-sm sm:text-base font-semibold border border-white/10 transition-colors"
+              >
+                Abrir mesmo assim
+              </button>
+              <button
+                type="button"
+                onClick={onMarcarConcluidoEAbrir}
+                disabled={salvando}
+                className="w-full py-3.5 px-5 rounded-full bg-zl-accent hover:bg-zl-accent-hover disabled:opacity-50 text-white text-sm sm:text-base font-semibold shadow-lg transition-colors"
+              >
+                {salvando ? 'Salvando...' : 'Marcar como concluído e abrir'}
+              </button>
+              <button
+                type="button"
+                onClick={onCancelar}
+                disabled={salvando}
+                className="w-full py-3.5 px-5 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-50 text-zl-text text-sm sm:text-base font-semibold border border-white/10 transition-colors"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     // Issue #40 (Opção 1): Modal para visualizar todos os comentários de um jogo
     // e criar/editar o próprio comentário abrindo o LogJogoModal.
+    // Issue #42: Exibe SpoilerComentariosModal antes de revelar os comentários
+    // quando o usuário logado ainda não concluiu o jogo e há reviews de terceiros.
     function ComentariosJogoModal({ jogo, plataformas, onClose, onLogChanged }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const [dadosJogo, setDadosJogo] = useState(null);
@@ -1330,6 +1446,9 @@
       const [carregando, setCarregando] = useState(true);
       const [erro, setErro] = useState('');
       const [editandoMeuLog, setEditandoMeuLog] = useState(false);
+      const [spoilerLiberado, setSpoilerLiberado] = useState(false);
+      const [marcandoConcluido, setMarcandoConcluido] = useState(false);
+      const [erroSpoiler, setErroSpoiler] = useState('');
 
       const carregar = useCallback(async () => {
         setCarregando(true);
@@ -1346,7 +1465,65 @@
         }
       }, [jogoId]);
 
-      useEffect(() => { carregar(); }, [carregar]);
+      useEffect(() => {
+        setSpoilerLiberado(false);
+        setErroSpoiler('');
+        carregar();
+      }, [carregar]);
+
+      const handleMarcarConcluidoEAbrir = async () => {
+        setMarcandoConcluido(true);
+        setErroSpoiler('');
+        try {
+          const logAtualizado = await marcarJogoComoConcluido(jogoId, meuLog);
+          setMeuLog(logAtualizado);
+          setComentarios((prev) =>
+            prev.map((c) =>
+              c.eh_meu
+                ? Object.assign({}, c, {
+                    status: logAtualizado.status,
+                    data_termino: logAtualizado.data_termino,
+                    updated_at: logAtualizado.updated_at || c.updated_at,
+                  })
+                : c
+            )
+          );
+          setSpoilerLiberado(true);
+          if (onLogChanged) onLogChanged();
+        } catch (err) {
+          setErroSpoiler((err.response && err.response.data && err.response.data.error) || 'Erro ao marcar o jogo como concluído.');
+        } finally {
+          setMarcandoConcluido(false);
+        }
+      };
+
+      // Na primeira carga, evita exibir a estrutura do modal de comentários
+      // antes de saber se o pop-up de spoiler deve interceptar a abertura.
+      if (carregando && !dadosJogo && !spoilerLiberado) {
+        return (
+          <div className="modal-backdrop p-4" onClick={onClose}>
+            <div
+              className="bg-zl-surface/95 text-zl-text rounded-2xl shadow-2xl px-6 py-5 border border-white/15 flex items-center gap-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-zl-brand"></div>
+              <span className="text-sm text-zl-muted">Carregando comentários...</span>
+            </div>
+          </div>
+        );
+      }
+
+      if (!carregando && !erro && !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios)) {
+        return (
+          <SpoilerComentariosModal
+            onAbrirMesmoAssim={() => setSpoilerLiberado(true)}
+            onMarcarConcluidoEAbrir={handleMarcarConcluidoEAbrir}
+            onCancelar={onClose}
+            salvando={marcandoConcluido}
+            erro={erroSpoiler}
+          />
+        );
+      }
 
       const tituloExibido = (dadosJogo && dadosJogo.titulo) || jogo.titulo;
       const capaExibida = (dadosJogo && dadosJogo.capa) || jogo.capa;
@@ -3114,6 +3291,7 @@
                     key={`${item.id}-${item.plataforma_id}`}
                     jogo={item}
                     onOpenComments={(j) => setCommentsGame(j)}
+                    ocultarPreviewComentario={!ehMeuProprioPerfil && item.meu_log_status !== 'concluido'}
                     readonly={true}
                   />
                 ))
@@ -3163,6 +3341,36 @@
       const [loading, setLoading] = useState(true);
       const [error, setError] = useState(null);
       const [editandoMeuLog, setEditandoMeuLog] = useState(false);
+      const [spoilerLiberado, setSpoilerLiberado] = useState(false);
+      const [mostrarPopupSpoiler, setMostrarPopupSpoiler] = useState(false);
+      const [marcandoConcluido, setMarcandoConcluido] = useState(false);
+      const [erroSpoiler, setErroSpoiler] = useState('');
+
+      const handleMarcarConcluidoEAbrir = async () => {
+        setMarcandoConcluido(true);
+        setErroSpoiler('');
+        try {
+          const logAtualizado = await marcarJogoComoConcluido(jogoId, meuLog);
+          setMeuLog(logAtualizado);
+          setComentarios((prev) =>
+            prev.map((c) =>
+              c.eh_meu
+                ? Object.assign({}, c, {
+                    status: logAtualizado.status,
+                    data_termino: logAtualizado.data_termino,
+                    updated_at: logAtualizado.updated_at || c.updated_at,
+                  })
+                : c
+            )
+          );
+          setMostrarPopupSpoiler(false);
+          setSpoilerLiberado(true);
+        } catch (err) {
+          setErroSpoiler((err.response && err.response.data && err.response.data.error) || 'Erro ao marcar o jogo como concluído.');
+        } finally {
+          setMarcandoConcluido(false);
+        }
+      };
 
       const handleLogoutJogo = () => {
         localStorage.removeItem('gameLibToken');
@@ -3239,6 +3447,7 @@
 
       const anoLancamento = jogo.lancamento ? new Date(jogo.lancamento).getFullYear() : null;
       const temMeuComentario = !!(meuLog && meuLog.comentarios);
+      const comentariosOcultosPorSpoiler = !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios);
 
       return (
         <div className="container mx-auto max-w-4xl p-4 sm:p-6 lg:p-8 pb-[300px]">
@@ -3331,12 +3540,44 @@
                 <p className="text-zl-muted text-sm">Nenhum comentário ainda para este jogo.</p>
                 <p className="text-zl-muted/80 text-xs">Clique no botão acima para registrar sua experiência e escrever a primeira review!</p>
               </div>
+            ) : comentariosOcultosPorSpoiler ? (
+              <div className="bg-zl-surface/80 border border-white/10 rounded-2xl p-8 text-center space-y-4">
+                <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 mx-auto">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                  </svg>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-base font-semibold text-zl-text">Os comentários podem conter spoilers do jogo.</p>
+                  <p className="text-xs text-zl-muted">Os comentários estão ocultos porque você ainda não marcou este jogo como concluído.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setErroSpoiler(''); setMostrarPopupSpoiler(true); }}
+                  className="px-5 py-2.5 rounded-full bg-zl-brand hover:bg-zl-brand-hover text-white text-sm font-semibold shadow-lg transition-colors"
+                >
+                  Ver comentários
+                </button>
+              </div>
             ) : (
               <div className="space-y-3">
                 {comentarios.map((c) => <ComentarioItem key={c.id} comentario={c} />)}
               </div>
             )}
           </section>
+
+          {mostrarPopupSpoiler && (
+            <SpoilerComentariosModal
+              onAbrirMesmoAssim={() => {
+                setMostrarPopupSpoiler(false);
+                setSpoilerLiberado(true);
+              }}
+              onMarcarConcluidoEAbrir={handleMarcarConcluidoEAbrir}
+              onCancelar={() => setMostrarPopupSpoiler(false)}
+              salvando={marcandoConcluido}
+              erro={erroSpoiler}
+            />
+          )}
 
           {editandoMeuLog && (
             <LogJogoModal

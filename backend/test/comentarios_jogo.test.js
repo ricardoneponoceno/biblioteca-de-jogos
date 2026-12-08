@@ -202,3 +202,51 @@ test('total_comentarios reflete em GET /biblioteca, GET /usuarios/:username/bibl
   const bib1 = await (await get('/biblioteca', { token: u1.token })).json();
   assert.equal(bib1[0].total_comentarios, 1);
 });
+
+test('GET /usuarios/:username/biblioteca retorna meu_log_status do visitante (normal e em_comum) para proteção de spoilers (#42)', async () => {
+  const dono = await app.criarUsuario('spoil_dono1');
+  const visitante = await app.criarUsuario('spoil_vis1');
+  const steam = await app.criarPlataforma('Steam-spoil-1');
+  const jogo = await app.criarJogo('Outer Wilds Spoiler');
+
+  await app.criarPosse(dono.id, jogo, steam);
+  await app.criarPosse(visitante.id, jogo, steam);
+
+  // Cria amizade aceita para permitir testar ?em_comum=true
+  await app.pool.query(
+    `INSERT INTO vinculos (solicitante_id, destinatario_id, tipo, status) VALUES ($1, $2, 'amizade', 'aceito')`,
+    [dono.id, visitante.id]
+  );
+
+  // Dono concluiu e comentou
+  await put(`/logs-jogo/${jogo}`, {
+    token: dono.token,
+    body: { status: 'concluido', comentarios: 'Final incrível com spoiler!' },
+  });
+
+  // Visitante ainda não tem log -> meu_log_status deve ser null
+  const perfilSemLog = await (await get(`/usuarios/${dono.username}/biblioteca`, { token: visitante.token })).json();
+  assert.equal(perfilSemLog[0].log_status, 'concluido');
+  assert.equal(perfilSemLog[0].meu_log_status, null);
+
+  // Visitante marca como em_andamento
+  await put(`/logs-jogo/${jogo}`, {
+    token: visitante.token,
+    body: { status: 'em_andamento' },
+  });
+
+  const perfilEmAndamento = await (await get(`/usuarios/${dono.username}/biblioteca`, { token: visitante.token })).json();
+  assert.equal(perfilEmAndamento[0].meu_log_status, 'em_andamento');
+
+  const perfilEmComum = await (await get(`/usuarios/${dono.username}/biblioteca?em_comum=true`, { token: visitante.token })).json();
+  assert.equal(perfilEmComum[0].meu_log_status, 'em_andamento');
+
+  // Visitante conclui o jogo -> meu_log_status passa a 'concluido'
+  await put(`/logs-jogo/${jogo}`, {
+    token: visitante.token,
+    body: { status: 'concluido', data_termino: '2026-12-07' },
+  });
+
+  const perfilConcluido = await (await get(`/usuarios/${dono.username}/biblioteca`, { token: visitante.token })).json();
+  assert.equal(perfilConcluido[0].meu_log_status, 'concluido');
+});
