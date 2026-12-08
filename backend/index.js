@@ -1055,6 +1055,101 @@ app.patch('/perfil', autenticar, async (req, res) => {
   }
 });
 
+// Busca de usuários autenticada (autocomplete no cabeçalho):
+// exclui o próprio usuário logado, permite busca case-insensitive por
+// substring em username (ou listagem inicial quando q está vazio), retorna
+// total_jogos (posses próprias) e vínculos ativos/pendentes com o visitante.
+app.get('/usuarios', autenticar, async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 50) : '';
+  const rawLimit = Number.parseInt(req.query.limit, 10);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 20;
+
+  try {
+    const baseSelect = `
+      SELECT
+        u.id,
+        u.username,
+        u.avatar_url,
+        (SELECT count(*)::int FROM posses p WHERE p.usuario_id = u.id) AS total_jogos,
+        va.id AS va_id,
+        va.status AS va_status,
+        va.solicitante_id AS va_solicitante_id,
+        va.destinatario_id AS va_destinatario_id,
+        vf.id AS vf_id,
+        vf.status AS vf_status,
+        vf.solicitante_id AS vf_solicitante_id,
+        vf.destinatario_id AS vf_destinatario_id,
+        COUNT(*) OVER()::int AS total_geral
+      FROM usuarios u
+      LEFT JOIN vinculos va
+        ON va.tipo = 'amizade'
+       AND va.status IN ('aceito', 'pendente')
+       AND va.par_menor_id = LEAST($1, u.id)
+       AND va.par_maior_id = GREATEST($1, u.id)
+      LEFT JOIN vinculos vf
+        ON vf.tipo = 'familiar'
+       AND vf.status IN ('aceito', 'pendente')
+       AND vf.par_menor_id = LEAST($1, u.id)
+       AND vf.par_maior_id = GREATEST($1, u.id)
+      WHERE u.id <> $1
+    `;
+
+    let result;
+    if (q) {
+      const escapedQ = q.replace(/[\\%_]/g, '\\$&');
+      const likePrefix = `${escapedQ}%`;
+      const likeContains = `%${escapedQ}%`;
+      result = await db.query(
+        `${baseSelect}
+         AND u.username ILIKE $4 ESCAPE '\\'
+         ORDER BY
+           (LOWER(u.username) = LOWER($2)) DESC,
+           (LOWER(u.username) LIKE LOWER($3) ESCAPE '\\') DESC,
+           LOWER(u.username) ASC,
+           u.id ASC
+         LIMIT $5`,
+        [req.usuario.id, q, likePrefix, likeContains, limit]
+      );
+    } else {
+      result = await db.query(
+        `${baseSelect}
+         ORDER BY LOWER(u.username) ASC, u.id ASC
+         LIMIT $2`,
+        [req.usuario.id, limit]
+      );
+    }
+
+    const total = result.rows.length > 0 ? result.rows[0].total_geral : 0;
+    const usuarios = result.rows.map((r) => ({
+      id: r.id,
+      username: r.username,
+      avatar_url: r.avatar_url || null,
+      total_jogos: r.total_jogos,
+      vinculo_amizade: r.va_id
+        ? {
+            id: r.va_id,
+            status: r.va_status,
+            solicitante_id: r.va_solicitante_id,
+            destinatario_id: r.va_destinatario_id,
+          }
+        : null,
+      vinculo_familiar: r.vf_id
+        ? {
+            id: r.vf_id,
+            status: r.vf_status,
+            solicitante_id: r.vf_solicitante_id,
+            destinatario_id: r.vf_destinatario_id,
+          }
+        : null,
+    }));
+
+    res.status(200).json({ usuarios, total, limit });
+  } catch (err) {
+    console.error('Erro ao buscar usuários:', err);
+    res.status(500).json({ error: 'Erro ao buscar usuários.' });
+  }
+});
+
 app.get('/usuarios/:username/perfil', autenticar, async (req, res) => {
   const { username } = req.params;
   try {

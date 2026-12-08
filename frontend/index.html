@@ -2039,14 +2039,22 @@
       return (
         <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
           {usuarioUsername && (
-            <header className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4">
-              <div className="text-center sm:text-left">
-                <h1 className="flex items-center justify-center sm:justify-start">
+            <header className="flex flex-col gap-4 mb-8">
+              <div className="flex flex-wrap sm:flex-nowrap justify-between items-center gap-3">
+                <h1 className="order-1 flex items-center">
                   <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
                     <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
                   </a>
                 </h1>
-                <p className="text-zl-muted mt-2">
+                <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
+                  <BuscaUsuariosHeader />
+                </div>
+                <div className="order-2 sm:order-3">
+                  <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
+                <p className="text-zl-muted text-center sm:text-left">
                   {Object.values(filters).some(v => v !== '') ? (
                     <span>Exibindo <span className="font-bold text-zl-accent">{cardItems.length}</span> de <span className="font-bold text-zl-accent">{modo === 'biblioteca' ? biblioteca.length : totalItems}</span> itens{modo === 'catalogo' ? ' no catálogo' : modo === 'importacao' ? ' pendentes' : ` (${totalJogosComPosse} na biblioteca${totalSemPosse > 0 ? ` + ${totalSemPosse} sem posse` : ''})`}.</span>
                   ) : (
@@ -2056,17 +2064,13 @@
                     </span>
                   )}
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3">
-                {modo === 'biblioteca' && isAdmin && <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver catálogo completo</button>}
-                {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
-                {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
-                {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
-                {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
-                {/* Sanduíche à direita de tudo — abre o menuzinho de conta
-                    (avatar + username + sair). "Adicionar" fica à esquerda dele
-                    por ordem no DOM (flex row, sem rtl). */}
-                <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />
+                <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3">
+                  {modo === 'biblioteca' && isAdmin && <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver catálogo completo</button>}
+                  {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
+                  {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
+                  {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
+                  {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
+                </div>
               </div>
             </header>
           )}
@@ -2086,7 +2090,7 @@
                   <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar nos pendentes..." className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                    <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
+                    <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar jogos..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                     <select name="plataforma" value={filters.plataforma} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
                       <option value="">Plataformas</option>{(modo === 'catalogo' ? PLATAFORMAS : plataformasComJogo).map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
@@ -2748,6 +2752,254 @@
       );
     }
 
+    function obterBadgesVinculoUsuario(usuario, meuId) {
+      const badges = [];
+      const va = usuario.vinculo_amizade;
+      const vf = usuario.vinculo_familiar;
+
+      if (va && va.status === 'aceito') {
+        badges.push({ key: 'amizade-aceito', label: 'Amigo ✓', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' });
+      } else if (va && va.status === 'pendente') {
+        if (meuId && va.solicitante_id === meuId) {
+          badges.push({ key: 'amizade-enviado', label: 'Solicitado', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' });
+        } else {
+          badges.push({ key: 'amizade-recebido', label: 'Quer te adicionar', cls: 'bg-blue-500/15 text-blue-300 border-blue-500/30' });
+        }
+      }
+
+      if (vf && vf.status === 'aceito') {
+        badges.push({ key: 'familiar-aceito', label: 'Família ✓', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/35' });
+      } else if (vf && vf.status === 'pendente') {
+        if (meuId && vf.solicitante_id === meuId) {
+          badges.push({ key: 'familiar-enviado', label: 'Família (pendente)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' });
+        } else {
+          badges.push({ key: 'familiar-recebido', label: 'Pedido de família', cls: 'bg-blue-500/15 text-blue-300 border-blue-500/30' });
+        }
+      }
+
+      return badges;
+    }
+
+    // Campo de pesquisa de usuários inline no cabeçalho com dropdown de
+    // autocomplete. Abre lista inicial ao focar vazio, filtra em tempo real
+    // por username (via GET /usuarios) e navega para /u/:username ao selecionar.
+    function BuscaUsuariosHeader() {
+      const [termo, setTermo] = useState('');
+      const [aberto, setAberto] = useState(false);
+      const [resultados, setResultados] = useState([]);
+      const [total, setTotal] = useState(0);
+      const [carregando, setCarregando] = useState(false);
+      const [erro, setErro] = useState('');
+      const [indiceAtivo, setIndiceAtivo] = useState(-1);
+      const containerRef = useRef(null);
+      const inputRef = useRef(null);
+      const requestSeqRef = useRef(0);
+
+      const meuId = React.useMemo(() => {
+        const payload = decodeJwt(localStorage.getItem('gameLibToken'));
+        return payload ? payload.usuario_id : null;
+      }, []);
+
+      useEffect(() => {
+        const fecharSeClicouFora = (e) => {
+          if (containerRef.current && !containerRef.current.contains(e.target)) {
+            setAberto(false);
+          }
+        };
+        document.addEventListener('mousedown', fecharSeClicouFora);
+        return () => document.removeEventListener('mousedown', fecharSeClicouFora);
+      }, []);
+
+      useEffect(() => {
+        if (!aberto) return;
+        const seq = requestSeqRef.current + 1;
+        requestSeqRef.current = seq;
+        const atraso = termo.trim() ? 200 : 0;
+
+        setCarregando(true);
+        setErro('');
+        const timer = setTimeout(async () => {
+          try {
+            const res = await axios.get(`${BACKEND_URL}/usuarios`, {
+              params: { q: termo.trim(), limit: 20 },
+            });
+            if (seq !== requestSeqRef.current) return;
+            const lista = (res.data && Array.isArray(res.data.usuarios)) ? res.data.usuarios : [];
+            const totalResp = (res.data && typeof res.data.total === 'number') ? res.data.total : lista.length;
+            setResultados(lista);
+            setTotal(totalResp);
+            setIndiceAtivo(-1);
+          } catch (err) {
+            if (seq !== requestSeqRef.current) return;
+            setErro('Erro ao buscar usuários.');
+          } finally {
+            if (seq === requestSeqRef.current) setCarregando(false);
+          }
+        }, atraso);
+
+        return () => clearTimeout(timer);
+      }, [aberto, termo]);
+
+      const navegarParaUsuario = (username) => {
+        if (!username) return;
+        window.location.href = `/u/${encodeURIComponent(username)}`;
+      };
+
+      const handleKeyDown = (e) => {
+        if (e.key === 'Escape') {
+          setAberto(false);
+          if (inputRef.current) inputRef.current.blur();
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (!aberto) {
+            setAberto(true);
+            return;
+          }
+          if (resultados.length > 0) {
+            setIndiceAtivo((prev) => (prev < resultados.length - 1 ? prev + 1 : 0));
+          }
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (aberto && resultados.length > 0) {
+            setIndiceAtivo((prev) => (prev > 0 ? prev - 1 : resultados.length - 1));
+          }
+          return;
+        }
+        if (e.key === 'Enter' && aberto) {
+          if (indiceAtivo >= 0 && resultados[indiceAtivo]) {
+            e.preventDefault();
+            navegarParaUsuario(resultados[indiceAtivo].username);
+          } else if (resultados.length === 1) {
+            e.preventDefault();
+            navegarParaUsuario(resultados[0].username);
+          }
+        }
+      };
+
+      return (
+        <div className="relative w-full" ref={containerRef}>
+          <div className="relative">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-4 w-4 text-zl-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.25 5.25a7.5 7.5 0 0011.4 11.4z" />
+            </svg>
+            <input
+              ref={inputRef}
+              type="text"
+              value={termo}
+              onFocus={() => setAberto(true)}
+              onChange={(e) => {
+                setTermo(e.target.value);
+                if (!aberto) setAberto(true);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder="Buscar usuários..."
+              role="combobox"
+              aria-label="Buscar usuários"
+              aria-expanded={aberto}
+              aria-autocomplete="list"
+              className="w-full pl-9 pr-8 py-2 text-sm bg-zl-surface text-zl-text placeholder-zl-muted rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand transition-colors"
+            />
+            {termo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTermo('');
+                  setAberto(true);
+                  if (inputRef.current) inputRef.current.focus();
+                }}
+                aria-label="Limpar busca de usuários"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zl-muted hover:text-zl-text text-base leading-none px-1"
+              >
+                &times;
+              </button>
+            )}
+          </div>
+
+          {aberto && (
+            <div
+              role="listbox"
+              className="absolute left-0 right-0 mt-1.5 bg-zl-surface border border-white/15 rounded-xl shadow-2xl overflow-hidden z-50"
+            >
+              <div className="max-h-72 overflow-y-auto divide-y divide-white/5">
+                {carregando && resultados.length === 0 ? (
+                  <div className="px-4 py-5 text-center text-xs text-zl-accent animate-pulse">
+                    Buscando usuários...
+                  </div>
+                ) : erro ? (
+                  <div className="px-4 py-4 text-center text-xs text-red-400">
+                    {erro}
+                  </div>
+                ) : resultados.length === 0 ? (
+                  <div className="px-4 py-5 text-center text-xs text-zl-muted">
+                    {termo.trim()
+                      ? `Nenhum usuário encontrado para "${termo.trim()}".`
+                      : 'Nenhum outro usuário cadastrado ainda.'}
+                  </div>
+                ) : (
+                  resultados.map((u, idx) => {
+                    const badges = obterBadgesVinculoUsuario(u, meuId);
+                    const ativo = idx === indiceAtivo;
+                    return (
+                      <a
+                        key={u.id}
+                        href={`/u/${encodeURIComponent(u.username)}`}
+                        role="option"
+                        aria-selected={ativo}
+                        onMouseEnter={() => setIndiceAtivo(idx)}
+                        className={`flex items-center justify-between gap-2.5 px-3 py-2.5 transition-colors ${ativo ? 'bg-white/10' : 'hover:bg-white/5'}`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <AvatarUsuario
+                            username={u.username}
+                            avatarUrl={u.avatar_url}
+                            sizeClass="w-8 h-8 text-xs"
+                            borderClass="border border-white/15"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-sm font-semibold text-zl-text truncate">{u.username}</span>
+                              {badges.map((b) => (
+                                <span
+                                  key={b.key}
+                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border leading-none ${b.cls}`}
+                                >
+                                  {b.label}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="text-xs text-zl-muted">
+                              {u.total_jogos} {u.total_jogos === 1 ? 'jogo' : 'jogos'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs text-zl-muted flex-shrink-0" aria-hidden="true">→</span>
+                      </a>
+                    );
+                  })
+                )}
+              </div>
+              {!erro && total > resultados.length && (
+                <div className="px-3 py-2 bg-zl-bg/80 border-t border-white/10 text-[11px] text-zl-muted text-center">
+                  Mostrando {resultados.length} de {total} usuários — refine sua busca
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     // Botão de ação de vínculo (amizade ou familiar) no cabeçalho do perfil —
     // os 4 estados descritos na wiki ("Estados do botão"): nenhum vínculo,
     // pendente (eu pedi / me pediram), aceito. Reusado pros dois tipos.
@@ -3167,13 +3419,22 @@
               dono" na tela, sem acesso a Sair/próprio perfil até voltar pra
               index. Sem botão de voltar separado: o próprio logo já linka
               pra index, único destino possível por enquanto. */}
-          <header className="flex justify-between items-center mb-8">
-            <h1>
+          <header className="flex flex-wrap sm:flex-nowrap justify-between items-center gap-3 mb-8">
+            <h1 className="order-1">
               <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
                 <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
               </a>
             </h1>
-            {meuUsername && <MenuUsuario username={meuUsername} onLogout={handleLogoutPerfil} />}
+            {meuUsername && (
+              <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
+                <BuscaUsuariosHeader />
+              </div>
+            )}
+            {meuUsername && (
+              <div className="order-2 sm:order-3">
+                <MenuUsuario username={meuUsername} onLogout={handleLogoutPerfil} />
+              </div>
+            )}
           </header>
 
           {/* Cabeçalho estilo Instagram: avatar à esquerda, identidade + ações à direita. */}
@@ -3248,7 +3509,7 @@
 
           <div className="bg-zl-surface p-4 rounded-xl mb-8 border border-white/10">
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4 items-center">
-              <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
+              <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar jogos..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
               <select name="plataforma" value={filters.plataforma} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
                 <option value="">Plataformas</option>{plataformasComJogo.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
@@ -3451,13 +3712,18 @@
 
       return (
         <div className="container mx-auto max-w-4xl p-4 sm:p-6 lg:p-8 pb-[300px]">
-          <header className="flex justify-between items-center mb-6">
-            <h1>
+          <header className="flex flex-wrap sm:flex-nowrap justify-between items-center gap-3 mb-6">
+            <h1 className="order-1">
               <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
                 <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
               </a>
             </h1>
-            <MenuUsuario username={usuarioUsername} onLogout={handleLogoutJogo} />
+            <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
+              <BuscaUsuariosHeader />
+            </div>
+            <div className="order-2 sm:order-3">
+              <MenuUsuario username={usuarioUsername} onLogout={handleLogoutJogo} />
+            </div>
           </header>
 
           <div className="mb-6">
