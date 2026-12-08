@@ -179,3 +179,34 @@ test('Usuário pode registrar seu próprio log em jogo emprestado de familiar se
   assert.equal(lista[0].log_nota, 8.8);
   assert.equal(lista[0].log_progresso_minutos, 1800);
 });
+
+test('Migration 0013 expõe serviços online em GET /plataformas e permite registrar log neles (#41)', async () => {
+  const platRes = await get('/plataformas');
+  assert.equal(platRes.status, 200);
+  const plataformas = await platRes.json();
+  const nomes = new Set(plataformas.map((p) => p.nome));
+
+  for (const esperado of ['Nintendo Switch Online', 'PlayStation Plus', 'Xbox Game Pass']) {
+    assert.ok(nomes.has(esperado), `GET /plataformas deve conter "${esperado}"`);
+  }
+
+  const nso = plataformas.find((p) => p.nome === 'Nintendo Switch Online');
+  const eu = await app.criarUsuario('log_nso_41');
+  const smw = await app.criarJogo('Super Mario World (NSO Test)');
+
+  const putRes = await put(`/logs-jogo/${smw}`, {
+    token: eu.token,
+    body: {
+      status: 'concluido',
+      plataforma_id: nso.id,
+      nota: 9.5,
+    },
+  });
+  assert.equal(putRes.status, 200);
+
+  const lista = await (await get('/biblioteca', { token: eu.token })).json();
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].sem_posse, true);
+  assert.equal(lista[0].plataforma_nome, 'Nintendo Switch Online');
+  assert.equal(lista[0].log_plataforma_nome, 'Nintendo Switch Online');
+});
