@@ -173,7 +173,8 @@ app.get('/jogos', async (req, res) => {
     let query = `
       SELECT 
         j.*, 
-        (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) as generos
+        (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) as generos,
+        (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') as total_comentarios
       FROM jogos j
     `;
     const whereClauses = [];
@@ -342,6 +343,102 @@ app.delete('/jogos/:id', autenticar, apenasAdmin, async (req, res) => {
     } finally {
         client.release();
     }
+});
+
+// --- Comentários compartilhados por jogo — Issue #40 ---
+// Reaproveita logs_jogo.comentarios (1 review/comentário por usuário por jogo)
+// para listar as impressões de todos os usuários autenticados sobre um jogo,
+// priorizando o próprio comentário no topo e ordenando os demais por atualização.
+app.get('/jogos/:id/comentarios', autenticar, async (req, res) => {
+  const jogoId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(jogoId) || jogoId <= 0) {
+    return res.status(400).json({ error: 'jogo_id inválido.' });
+  }
+
+  try {
+    const [jogoResult, comentariosResult, meuLogResult] = await Promise.all([
+      db.query(
+        `SELECT
+           j.id,
+           j.titulo,
+           j.plataforma,
+           j.lancamento,
+           j.gameplay_minutos,
+           j.metacritic,
+           j.capa,
+           j.rawg_id,
+           j.hltb_id,
+           (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos,
+           (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') AS total_comentarios,
+           (SELECT count(*)::int FROM logs_jogo ln WHERE ln.jogo_id = j.id AND ln.nota IS NOT NULL) AS total_avaliacoes,
+           (SELECT ROUND(AVG(ln.nota), 1)::float FROM logs_jogo ln WHERE ln.jogo_id = j.id AND ln.nota IS NOT NULL) AS nota_media
+         FROM jogos j
+         WHERE j.id = $1`,
+        [jogoId]
+      ),
+      db.query(
+        `SELECT
+           l.id,
+           l.jogo_id,
+           u.username,
+           u.avatar_url,
+           l.status,
+           l.nota::float AS nota,
+           l.progresso_minutos,
+           l.data_inicio,
+           l.data_termino,
+           l.plataforma_id,
+           pl.nome AS plataforma_nome,
+           l.comentarios,
+           l.created_at,
+           l.updated_at,
+           (l.usuario_id = $2) AS eh_meu
+         FROM logs_jogo l
+         JOIN usuarios u ON u.id = l.usuario_id
+         LEFT JOIN plataformas pl ON pl.id = l.plataforma_id
+         WHERE l.jogo_id = $1
+           AND l.comentarios IS NOT NULL
+           AND btrim(l.comentarios) <> ''
+         ORDER BY (l.usuario_id = $2) DESC, l.updated_at DESC, l.id DESC`,
+        [jogoId, req.usuario.id]
+      ),
+      db.query(
+        `SELECT
+           l.id,
+           l.jogo_id,
+           l.plataforma_id,
+           pl.nome AS plataforma_nome,
+           l.status,
+           l.nota::float AS nota,
+           l.progresso_minutos,
+           l.data_inicio,
+           l.data_termino,
+           l.comentarios,
+           l.created_at,
+           l.updated_at
+         FROM logs_jogo l
+         LEFT JOIN plataformas pl ON pl.id = l.plataforma_id
+         WHERE l.jogo_id = $1 AND l.usuario_id = $2`,
+        [jogoId, req.usuario.id]
+      ),
+    ]);
+
+    if (jogoResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Jogo não encontrado.' });
+    }
+
+    res.status(200).json({
+      jogo: jogoResult.rows[0],
+      comentarios: comentariosResult.rows.map((row) => ({
+        ...row,
+        avatar_url: row.avatar_url || null,
+      })),
+      meu_log: meuLogResult.rows[0] || null,
+    });
+  } catch (err) {
+    console.error('Erro ao buscar comentários do jogo:', err);
+    res.status(500).json({ error: 'Erro ao buscar os comentários do jogo.' });
+  }
 });
 
 // --- Biblioteca pessoal (posses) — Fase 2b da #1 ---
@@ -648,7 +745,8 @@ app.get('/biblioteca', autenticar, async (req, res) => {
          l.comentarios AS log_comentarios,
          l.plataforma_id AS log_plataforma_id,
          pl_log.nome AS log_plataforma_nome,
-         (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos
+         (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos,
+         (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') AS total_comentarios
        FROM cartoes c
        JOIN jogos j ON j.id = c.jogo_id
        LEFT JOIN donos_por_jogo d ON d.jogo_id = c.jogo_id
@@ -1083,7 +1181,8 @@ const COLUNAS_JOGO_SQL = `
   l.data_inicio AS log_data_inicio,
   l.data_termino AS log_data_termino,
   l.comentarios AS log_comentarios,
-  (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos
+  (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) AS generos,
+  (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') AS total_comentarios
 `;
 
 app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {

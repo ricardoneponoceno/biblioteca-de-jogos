@@ -182,6 +182,49 @@
       return `${partes[2]}/${partes[1]}/${partes[0]}`;
     };
 
+    const formatarDataHoraCurta = (isoStr) => {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    };
+
+    const formatarGameplay = (minutos) => {
+      if (minutos === null || minutos === undefined || minutos === '') return 'N/A';
+      const num = Number(minutos);
+      if (!Number.isFinite(num) || num <= 0) return 'N/A';
+      const horas = Math.floor(num / 60);
+      const mins = num % 60;
+      return `${horas}h ${mins}m`;
+    };
+
+    function montarJogoParaLogModal(dadosJogo, meuLog, fallbackJogo) {
+      const base = dadosJogo || fallbackJogo || {};
+      const log = meuLog || null;
+      return {
+        id: base.id || base.jogo_id,
+        jogo_id: base.id || base.jogo_id,
+        titulo: base.titulo || (fallbackJogo && fallbackJogo.titulo) || '',
+        capa: base.capa || (fallbackJogo && fallbackJogo.capa) || '',
+        plataforma_id: (fallbackJogo && fallbackJogo.plataforma_id) || (log && log.plataforma_id) || null,
+        plataforma_nome: (fallbackJogo && fallbackJogo.plataforma_nome) || (log && log.plataforma_nome) || null,
+        sem_posse: fallbackJogo ? !!fallbackJogo.sem_posse : false,
+        log_status: log ? log.status : null,
+        log_plataforma_id: log ? log.plataforma_id : null,
+        log_nota: log ? log.nota : null,
+        log_progresso_minutos: log ? log.progresso_minutos : null,
+        log_data_inicio: log ? log.data_inicio : null,
+        log_data_termino: log ? log.data_termino : null,
+        log_comentarios: log ? log.comentarios : null,
+      };
+    }
+
     // Usado em toda miniatura de capa que pode vir de fonte externa (Steam,
     // RAWG, HLTB) — cai num placeholder se a URL não carregar.
     const capaFallback = (e) => { e.target.onerror = null; e.target.src = 'https://placehold.co/100x140/1C1929/F8FAFC?text=?'; };
@@ -241,15 +284,9 @@
     // "duplicado na família".
     const contaDonos = (jogo) => new Set((jogo.donos || []).map(d => d.usuario_id)).size;
 
-    function GameCard({ jogo, onEdit, onDelete, onEditLog, isAdmin, readonly }) {
-      const formatarGameplay = (minutos) => {
-        if (minutos === null || minutos === undefined || minutos === '') return 'N/A';
-        const num = Number(minutos);
-        if (!Number.isFinite(num) || num <= 0) return 'N/A';
-        const horas = Math.floor(num / 60);
-        const mins = num % 60;
-        return `${horas}h ${mins}m`;
-      };
+    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly }) {
+      const jogoId = jogo.jogo_id || jogo.id;
+      const totalComentarios = Number(jogo.total_comentarios || 0);
 
       // Selo de donos (#20): quem, dentro do vínculo familiar, tem este jogo.
       // `donos` traz uma entrada por POSSE, e as minhas duas plataformas do
@@ -359,7 +396,18 @@
             )}
           </div>
           <div className="p-2 sm:p-4 flex flex-col flex-grow">
-            <h2 className="text-sm sm:text-lg font-bold text-zl-text leading-tight mb-1 line-clamp-2" title={jogo.titulo}>{jogo.titulo}</h2>
+            <h2 className="text-sm sm:text-lg font-bold text-zl-text leading-tight mb-1 line-clamp-2" title={jogo.titulo}>
+              {onOpenComments && jogoId ? (
+                <a
+                  href={`/jogo/${jogoId}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="hover:text-zl-brand transition-colors"
+                  title={`Abrir página do jogo: ${jogo.titulo}`}
+                >
+                  {jogo.titulo}
+                </a>
+              ) : jogo.titulo}
+            </h2>
             {/* plataforma_nome é a plataforma real da posse (2a) ou do log sem posse (#5);
                 plataforma (sem sufixo) é o texto livre legado da tabela jogos. */}
             <p className="text-[10px] sm:text-xs font-semibold text-zl-brand uppercase tracking-wide mb-2 sm:mb-3">{jogo.plataforma_nome || jogo.log_plataforma_nome || jogo.plataforma}</p>
@@ -384,21 +432,53 @@
               </div>
             )}
             {jogo.log_comentarios && (
-              <p className="text-[10px] sm:text-xs text-zl-muted italic line-clamp-2 mb-2 bg-zl-bg/60 px-2 py-1 rounded border border-white/10" title={jogo.log_comentarios}>
-                "{jogo.log_comentarios}"
-              </p>
+              onOpenComments ? (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); onOpenComments(jogo); }}
+                  className="w-full text-left text-[10px] sm:text-xs text-zl-muted hover:text-zl-text italic line-clamp-2 mb-2 bg-zl-bg/60 hover:bg-zl-bg/90 px-2 py-1 rounded border border-white/10 hover:border-zl-brand/50 transition-colors cursor-pointer"
+                  title={`${jogo.log_comentarios}\n\nClique para ver todos os comentários deste jogo`}
+                >
+                  "{jogo.log_comentarios}"
+                </button>
+              ) : (
+                <p className="text-[10px] sm:text-xs text-zl-muted italic line-clamp-2 mb-2 bg-zl-bg/60 px-2 py-1 rounded border border-white/10" title={jogo.log_comentarios}>
+                  "{jogo.log_comentarios}"
+                </p>
+              )
             )}
-            <div className="flex justify-between items-center pt-2 sm:pt-3 border-t border-white/10 mt-auto">
+            <div className="flex justify-between items-center pt-2 sm:pt-3 border-t border-white/10 mt-auto gap-1.5">
               <div
-                className={`flex items-center text-[10px] sm:text-xs ${temProgresso ? 'text-zl-accent font-semibold' : 'text-zl-muted'}`}
+                className={`flex items-center text-[10px] sm:text-xs min-w-0 truncate ${temProgresso ? 'text-zl-accent font-semibold' : 'text-zl-muted'}`}
                 title={temProgresso ? `Seu tempo jogado: ${formatarGameplay(jogo.log_progresso_minutos)}${jogo.gameplay_minutos ? ` (Estimativa HLTB: ${formatarGameplay(jogo.gameplay_minutos)})` : ''}` : 'Tempo estimado (HLTB)'}
               >
                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                 {temProgresso
-                   ? `${formatarGameplay(jogo.log_progresso_minutos)}${jogo.gameplay_minutos ? ` / ${Math.round(jogo.gameplay_minutos / 60)}h` : ''}`
-                   : formatarGameplay(jogo.gameplay_minutos)}
+                 <span className="truncate">
+                   {temProgresso
+                     ? `${formatarGameplay(jogo.log_progresso_minutos)}${jogo.gameplay_minutos ? ` / ${Math.round(jogo.gameplay_minutos / 60)}h` : ''}`
+                     : formatarGameplay(jogo.gameplay_minutos)}
+                 </span>
               </div>
-              <span className={`text-[10px] sm:text-xs font-bold px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md ${jogo.metacritic == null || jogo.metacritic === "N/A" || jogo.metacritic === undefined ? 'bg-white/10 text-zl-muted' : jogo.metacritic >= 75 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : jogo.metacritic >= 50 ? 'bg-yellow-600/20 text-yellow-400 border border-yellow-600/30' : 'bg-red-600/20 text-red-400 border border-red-600/30'}`}>{jogo.metacritic || '-'}</span>
+              <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
+                {onOpenComments && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onOpenComments(jogo); }}
+                    title={totalComentarios > 0 ? `Ver ${totalComentarios} ${totalComentarios === 1 ? 'comentário' : 'comentários'}` : 'Ver / escrever comentário'}
+                    className={`inline-flex items-center gap-1 text-[10px] sm:text-xs font-semibold px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md border transition-colors ${
+                      totalComentarios > 0
+                        ? 'bg-zl-brand/15 text-violet-300 border-zl-brand/35 hover:bg-zl-brand/30 hover:text-white'
+                        : 'bg-white/5 text-zl-muted border-white/10 hover:bg-white/10 hover:text-zl-text'
+                    }`}
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-3.5 sm:w-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                    </svg>
+                    <span>{totalComentarios}</span>
+                  </button>
+                )}
+                <span className={`text-[10px] sm:text-xs font-bold px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md ${jogo.metacritic == null || jogo.metacritic === "N/A" || jogo.metacritic === undefined ? 'bg-white/10 text-zl-muted' : jogo.metacritic >= 75 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : jogo.metacritic >= 50 ? 'bg-yellow-600/20 text-yellow-400 border border-yellow-600/30' : 'bg-red-600/20 text-red-400 border border-red-600/30'}`}>{jogo.metacritic || '-'}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1152,6 +1232,225 @@
       );
     }
 
+    // Issue #40: Card individual de comentário/review de um usuário sobre um jogo
+    // (reutilizado no modal ComentariosJogoModal e na página dedicada JogoPage).
+    function ComentarioItem({ comentario }) {
+      const statusInfo = getStatusInfo(comentario.status);
+      const temNota = comentario.nota !== null && comentario.nota !== undefined && comentario.nota !== '';
+      const temProgresso = comentario.progresso_minutos !== null && comentario.progresso_minutos !== undefined && comentario.progresso_minutos > 0;
+      const dataTerminoFmt = formatarDataCurta(comentario.data_termino);
+      const dataAtualizacaoFmt = formatarDataHoraCurta(comentario.updated_at || comentario.created_at);
+
+      return (
+        <article className={`rounded-xl p-4 border space-y-3 ${comentario.eh_meu ? 'bg-zl-brand/10 border-zl-brand/40' : 'bg-zl-bg/70 border-white/10'}`}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <a href={`/u/${encodeURIComponent(comentario.username)}`} className="flex-shrink-0 hover:opacity-85 transition-opacity">
+                <AvatarUsuario
+                  username={comentario.username}
+                  avatarUrl={comentario.avatar_url}
+                  sizeClass="w-10 h-10 text-sm"
+                  borderClass="border border-white/15"
+                />
+              </a>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <a
+                    href={`/u/${encodeURIComponent(comentario.username)}`}
+                    className="font-semibold text-sm text-zl-text hover:text-zl-brand hover:underline truncate"
+                  >
+                    {comentario.username}
+                  </a>
+                  {comentario.eh_meu && (
+                    <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-zl-brand/25 text-violet-200 border border-zl-brand/40">
+                      Você
+                    </span>
+                  )}
+                </div>
+                {dataAtualizacaoFmt && (
+                  <p className="text-xs text-zl-muted">{dataAtualizacaoFmt}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
+              {statusInfo && (
+                <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusInfo.badgeClass}`}>
+                  {statusInfo.label}
+                </span>
+              )}
+              {temNota && (
+                <span className="px-2 py-0.5 rounded-md bg-zl-bg/90 text-yellow-400 border border-yellow-500/40 text-xs font-bold inline-flex items-center gap-1">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 text-yellow-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                  </svg>
+                  <span>{Number(comentario.nota).toFixed(Number(comentario.nota) % 1 === 0 ? 0 : 1)}</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {(comentario.plataforma_nome || temProgresso || dataTerminoFmt) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zl-muted">
+              {comentario.plataforma_nome && (
+                <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-zl-text/90">
+                  {comentario.plataforma_nome}
+                </span>
+              )}
+              {temProgresso && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 border border-white/10 text-zl-accent">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>{formatarGameplay(comentario.progresso_minutos)}</span>
+                </span>
+              )}
+              {dataTerminoFmt && (
+                <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10">
+                  Término: {dataTerminoFmt}
+                </span>
+              )}
+            </div>
+          )}
+
+          <p className="text-sm text-zl-text/95 whitespace-pre-line leading-relaxed break-words">
+            {comentario.comentarios}
+          </p>
+        </article>
+      );
+    }
+
+    // Issue #40 (Opção 1): Modal para visualizar todos os comentários de um jogo
+    // e criar/editar o próprio comentário abrindo o LogJogoModal.
+    function ComentariosJogoModal({ jogo, plataformas, onClose, onLogChanged }) {
+      const jogoId = jogo.jogo_id || jogo.id;
+      const [dadosJogo, setDadosJogo] = useState(null);
+      const [comentarios, setComentarios] = useState([]);
+      const [meuLog, setMeuLog] = useState(null);
+      const [carregando, setCarregando] = useState(true);
+      const [erro, setErro] = useState('');
+      const [editandoMeuLog, setEditandoMeuLog] = useState(false);
+
+      const carregar = useCallback(async () => {
+        setCarregando(true);
+        setErro('');
+        try {
+          const res = await axios.get(`${BACKEND_URL}/jogos/${jogoId}/comentarios`);
+          setDadosJogo(res.data.jogo || null);
+          setComentarios(res.data.comentarios || []);
+          setMeuLog(res.data.meu_log || null);
+        } catch (err) {
+          setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao carregar comentários.');
+        } finally {
+          setCarregando(false);
+        }
+      }, [jogoId]);
+
+      useEffect(() => { carregar(); }, [carregar]);
+
+      const tituloExibido = (dadosJogo && dadosJogo.titulo) || jogo.titulo;
+      const capaExibida = (dadosJogo && dadosJogo.capa) || jogo.capa;
+      const anoExibido = (dadosJogo && dadosJogo.lancamento)
+        ? new Date(dadosJogo.lancamento).getFullYear()
+        : (jogo.lancamento ? new Date(jogo.lancamento).getFullYear() : null);
+      const temMeuComentario = !!(meuLog && meuLog.comentarios);
+      const totalComentarios = carregando
+        ? Number(jogo.total_comentarios || 0)
+        : comentarios.length;
+
+      return (
+        <React.Fragment>
+          <div className="modal-backdrop p-4" onClick={onClose}>
+            <div
+              className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden border border-white/10 flex flex-col max-h-[88vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-white/10">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <img src={capaExibida} alt={tituloExibido} className="w-12 h-16 object-cover rounded-lg flex-shrink-0 border border-white/10" onError={capaFallback} />
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl font-bold text-zl-text truncate">{tituloExibido}</h2>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-zl-muted">
+                      {anoExibido && <span>{anoExibido}</span>}
+                      <span>
+                        {totalComentarios} {totalComentarios === 1 ? 'comentário' : 'comentários'}
+                      </span>
+                      {dadosJogo && dadosJogo.nota_media !== null && dadosJogo.nota_media !== undefined && (
+                        <span className="inline-flex items-center gap-1 text-yellow-400 font-semibold">
+                          ★ {Number(dadosJogo.nota_media).toFixed(1)}
+                          <span className="text-zl-muted font-normal">({dadosJogo.total_avaliacoes})</span>
+                        </span>
+                      )}
+                      <a
+                        href={`/jogo/${jogoId}`}
+                        className="text-zl-brand hover:underline font-semibold"
+                      >
+                        Abrir página completa ↗
+                      </a>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Fechar"
+                  className="text-zl-muted hover:text-zl-text text-2xl leading-none flex-shrink-0"
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto flex-grow space-y-3">
+                {carregando ? (
+                  <div className="text-zl-accent text-sm text-center py-10 animate-pulse">Carregando comentários...</div>
+                ) : erro ? (
+                  <div className="px-4 py-3 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm text-center">{erro}</div>
+                ) : comentarios.length === 0 ? (
+                  <div className="text-center py-10 space-y-2">
+                    <p className="text-zl-muted text-sm">Nenhum comentário ainda para este jogo.</p>
+                    <p className="text-zl-muted/80 text-xs">Seja o primeiro a compartilhar suas impressões ou review!</p>
+                  </div>
+                ) : (
+                  comentarios.map((c) => <ComentarioItem key={c.id} comentario={c} />)
+                )}
+              </div>
+
+              <div className="bg-zl-bg p-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEditandoMeuLog(true)}
+                  disabled={carregando}
+                  className="px-4 py-2 bg-zl-accent hover:bg-zl-accent-hover disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow transition-colors"
+                >
+                  {temMeuComentario ? 'Editar meu comentário' : 'Escrever comentário'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-5 py-2 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text font-semibold rounded-lg border border-white/15 text-sm"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {editandoMeuLog && (
+            <LogJogoModal
+              jogo={montarJogoParaLogModal(dadosJogo, meuLog, jogo)}
+              plataformas={plataformas || []}
+              onSaved={() => {
+                setEditandoMeuLog(false);
+                carregar();
+                if (onLogChanged) onLogChanged();
+              }}
+              onCancel={() => setEditandoMeuLog(false)}
+            />
+          )}
+        </React.Fragment>
+      );
+    }
+
     // Fase 4e da #4: vincular a conta Steam e disparar a importação (staging
     // em importacoes_pendentes). A revisão dos pendentes é a Fase 4f — aqui só
     // confirma quantos entraram.
@@ -1325,6 +1624,7 @@
       const [isModalOpen, setIsModalOpen] = useState(false);
       const [editingGame, setEditingGame] = useState(null);
       const [editingLogGame, setEditingLogGame] = useState(null);
+      const [commentsGame, setCommentsGame] = useState(null);
       const [isAddModalOpen, setIsAddModalOpen] = useState(false);
       const [isImportarSteamOpen, setIsImportarSteamOpen] = useState(false);
       // true quando o GameFormModal foi aberto via "não encontrei" (dentro do
@@ -1670,6 +1970,7 @@
                         jogo={item}
                         onEdit={(j)=>{setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');setEditingGame(j);setIsModalOpen(true);}}
                         onEditLog={(j)=>setEditingLogGame(j)}
+                        onOpenComments={(j)=>setCommentsGame(j)}
                         onDelete={handleDeleteCard}
                         isAdmin={isAdmin && modo === 'catalogo'}
                         readonly={modo !== 'catalogo' && !!item.origem_username}
@@ -1698,6 +1999,14 @@
               plataformas={plataformas}
               onSaved={() => { setEditingLogGame(null); fetchBiblioteca(true); }}
               onCancel={() => setEditingLogGame(null)}
+            />
+          )}
+          {commentsGame && (
+            <ComentariosJogoModal
+              jogo={commentsGame}
+              plataformas={plataformas}
+              onClose={() => setCommentsGame(null)}
+              onLogChanged={() => { if (modo === 'catalogo') fetchCatalogo(true); else fetchBiblioteca(true); }}
             />
           )}
           {isAuthModalOpen && <AuthModal onSuccess={handleAuthSuccess} onCancel={() => setIsAuthModalOpen(false)} />}
@@ -2582,6 +2891,8 @@
       const [perfil, setPerfil] = useState(null);
       const [biblioteca, setBiblioteca] = useState([]);
       const [allGeneros, setAllGeneros] = useState([]);
+      const [plataformas, setPlataformas] = useState([]);
+      const [commentsGame, setCommentsGame] = useState(null);
       const [loading, setLoading] = useState(true);
       const [error, setError] = useState(null);
       const [emComum, setEmComum] = useState(false);
@@ -2634,6 +2945,7 @@
 
       useEffect(() => {
         axios.get(`${BACKEND_URL}/generos`).then((res) => setAllGeneros(res.data)).catch(() => {});
+        axios.get(`${BACKEND_URL}/plataformas`).then((res) => setPlataformas(res.data)).catch(() => {});
       }, []);
 
       const handleFilterChange = (e) => setFilters((p) => ({ ...p, [e.target.name]: e.target.value }));
@@ -2797,9 +3109,25 @@
               posse. Aqui o par jogo + plataforma é o que identifica o card. */}
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-6">
             {itens.length > 0
-              ? itens.map((item) => <GameCard key={`${item.id}-${item.plataforma_id}`} jogo={item} readonly={true} />)
+              ? itens.map((item) => (
+                  <GameCard
+                    key={`${item.id}-${item.plataforma_id}`}
+                    jogo={item}
+                    onOpenComments={(j) => setCommentsGame(j)}
+                    readonly={true}
+                  />
+                ))
               : <div className="col-span-full text-center text-gray-500 mt-10">Nenhum jogo encontrado.</div>}
           </div>
+
+          {commentsGame && (
+            <ComentariosJogoModal
+              jogo={commentsGame}
+              plataformas={plataformas}
+              onClose={() => setCommentsGame(null)}
+              onLogChanged={() => carregarBiblioteca()}
+            />
+          )}
 
           {abaVinculosModal && (
             <VinculosPerfilModal
@@ -2823,17 +3151,222 @@
       );
     }
 
-    // Roteador mínimo — a primeira rota real do app (Fase 3c da #3). Sem
-    // history.pushState/popstate de propósito: navegação normal por <a href>
-    // (page reload) já resolve, o nginx já faz fallback pra index.html em
-    // qualquer rota, e não vale a complexidade de um router SPA pra uma
-    // segunda tela só. Lê a URL uma vez, no mount.
+    // Issue #40 (Opção 2): Página dedicada do jogo (`/jogo/:id`) exibindo
+    // metadados canônicos, média de notas da comunidade e todos os comentários.
+    function JogoPage({ jogoId, meuUsername: meuUsernameInicial }) {
+      const [usuarioUsername, setUsuarioUsername] = useState(meuUsernameInicial);
+      const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+      const [jogo, setJogo] = useState(null);
+      const [comentarios, setComentarios] = useState([]);
+      const [meuLog, setMeuLog] = useState(null);
+      const [plataformas, setPlataformas] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState(null);
+      const [editandoMeuLog, setEditandoMeuLog] = useState(false);
+
+      const handleLogoutJogo = () => {
+        localStorage.removeItem('gameLibToken');
+        localStorage.removeItem('gameLibUsername');
+        localStorage.removeItem('gameLibAvatarUrl');
+        window.location.href = '/';
+      };
+
+      const carregarDados = useCallback(async () => {
+        if (!usuarioUsername) {
+          setLoading(false);
+          return;
+        }
+        setLoading(true);
+        setError(null);
+        try {
+          const [resCom, resPlat] = await Promise.all([
+            axios.get(`${BACKEND_URL}/jogos/${jogoId}/comentarios`),
+            axios.get(`${BACKEND_URL}/plataformas`),
+          ]);
+          setJogo(resCom.data.jogo || null);
+          setComentarios(resCom.data.comentarios || []);
+          setMeuLog(resCom.data.meu_log || null);
+          setPlataformas(resPlat.data || []);
+        } catch (err) {
+          setError((err.response && err.response.status === 404) ? 'Jogo não encontrado.' : 'Erro ao carregar os detalhes do jogo.');
+        } finally {
+          setLoading(false);
+        }
+      }, [jogoId, usuarioUsername]);
+
+      useEffect(() => { carregarDados(); }, [carregarDados]);
+
+      if (!usuarioUsername) {
+        return (
+          <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
+            <header className="flex justify-between items-center mb-8">
+              <h1>
+                <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
+                  <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
+                </a>
+              </h1>
+              <button onClick={() => setIsAuthModalOpen(true)} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg text-sm transition-colors">Entrar</button>
+            </header>
+            <div className="flex flex-col items-center justify-center text-center mt-16 text-zl-muted">
+              <p className="text-lg mb-4 max-w-md">Faça login para visualizar os comentários da comunidade sobre este jogo.</p>
+              <button onClick={() => setIsAuthModalOpen(true)} className="px-6 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-lg transition-colors">Entrar</button>
+            </div>
+            {isAuthModalOpen && (
+              <AuthModal
+                onSuccess={() => {
+                  setUsuarioUsername(localStorage.getItem('gameLibUsername'));
+                  setIsAuthModalOpen(false);
+                }}
+                onCancel={() => setIsAuthModalOpen(false)}
+              />
+            )}
+          </div>
+        );
+      }
+
+      if (error) {
+        return (
+          <div className="container mx-auto p-4 sm:p-6 lg:p-8 text-center">
+            <p className="text-red-400 text-xl mt-10">{error}</p>
+            <a href="/" className="text-zl-brand hover:underline mt-4 inline-block">← Voltar pra minha biblioteca</a>
+          </div>
+        );
+      }
+
+      if (loading || !jogo) {
+        return <div className="flex justify-center mt-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-zl-brand"></div></div>;
+      }
+
+      const anoLancamento = jogo.lancamento ? new Date(jogo.lancamento).getFullYear() : null;
+      const temMeuComentario = !!(meuLog && meuLog.comentarios);
+
+      return (
+        <div className="container mx-auto max-w-4xl p-4 sm:p-6 lg:p-8 pb-[300px]">
+          <header className="flex justify-between items-center mb-6">
+            <h1>
+              <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
+                <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
+              </a>
+            </h1>
+            <MenuUsuario username={usuarioUsername} onLogout={handleLogoutJogo} />
+          </header>
+
+          <div className="mb-6">
+            <a href="/" className="text-sm text-zl-muted hover:text-zl-text inline-flex items-center gap-1 transition-colors">
+              <span>←</span>
+              <span>Voltar pra minha biblioteca</span>
+            </a>
+          </div>
+
+          <section className="bg-zl-surface border border-white/10 rounded-2xl p-5 sm:p-6 mb-8 shadow-xl">
+            <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
+              <img
+                src={jogo.capa}
+                alt={jogo.titulo}
+                className="w-36 sm:w-44 aspect-[3/4] object-cover rounded-xl shadow-2xl border border-white/15 flex-shrink-0"
+                onError={(e) => { e.target.onerror = null; e.target.src = 'https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa'; }}
+              />
+              <div className="flex-grow min-w-0 text-center sm:text-left space-y-3">
+                <div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-zl-text leading-tight">{jogo.titulo}</h1>
+                  {anoLancamento && (
+                    <p className="text-sm text-zl-muted mt-1">Lançamento: {anoLancamento}</p>
+                  )}
+                </div>
+
+                {jogo.generos && jogo.generos.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 justify-center sm:justify-start">
+                    {jogo.generos.map((g) => (
+                      <span key={g} className="genre-tag">{g}</span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1 text-xs">
+                  {jogo.gameplay_minutos ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zl-bg border border-white/10 text-zl-muted">
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span>HLTB: {formatarGameplay(jogo.gameplay_minutos)}</span>
+                    </span>
+                  ) : null}
+
+                  {jogo.metacritic !== null && jogo.metacritic !== undefined && jogo.metacritic !== '' && (
+                    <span className={`font-bold px-2.5 py-1 rounded-lg border ${jogo.metacritic >= 75 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : jogo.metacritic >= 50 ? 'bg-yellow-600/20 text-yellow-400 border-yellow-600/30' : 'bg-red-600/20 text-red-400 border-red-600/30'}`}>
+                      Metacritic: {jogo.metacritic}
+                    </span>
+                  )}
+
+                  {jogo.nota_media !== null && jogo.nota_media !== undefined && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-yellow-500/15 text-yellow-300 border border-yellow-500/30 font-bold">
+                      <span>★ {Number(jogo.nota_media).toFixed(1)}</span>
+                      <span className="text-yellow-200/80 font-normal">({jogo.total_avaliacoes} {jogo.total_avaliacoes === 1 ? 'avaliação' : 'avaliações'})</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditandoMeuLog(true)}
+                    className="px-4 py-2.5 bg-zl-accent hover:bg-zl-accent-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
+                  >
+                    {temMeuComentario ? 'Editar meu progresso e comentário' : 'Escrever comentário / Registrar progresso'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold text-zl-text">
+                Comentários da comunidade ({comentarios.length})
+              </h2>
+            </div>
+
+            {comentarios.length === 0 ? (
+              <div className="bg-zl-surface/60 border border-white/10 rounded-xl p-10 text-center space-y-2">
+                <p className="text-zl-muted text-sm">Nenhum comentário ainda para este jogo.</p>
+                <p className="text-zl-muted/80 text-xs">Clique no botão acima para registrar sua experiência e escrever a primeira review!</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {comentarios.map((c) => <ComentarioItem key={c.id} comentario={c} />)}
+              </div>
+            )}
+          </section>
+
+          {editandoMeuLog && (
+            <LogJogoModal
+              jogo={montarJogoParaLogModal(jogo, meuLog, null)}
+              plataformas={plataformas}
+              onSaved={() => {
+                setEditandoMeuLog(false);
+                carregarDados();
+              }}
+              onCancel={() => setEditandoMeuLog(false)}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // Roteador mínimo — suporta `/u/:username` e `/jogo/:id` (Issue #40).
+    // Sem history.pushState/popstate de propósito: navegação normal por <a href>
+    // (page reload) já resolve e o nginx/Vercel fazem fallback pra index.html.
     function App() {
       const path = window.location.pathname;
-      const match = path.match(/^\/u\/([^\/]+)\/?$/);
-      if (match) {
+      const matchPerfil = path.match(/^\/u\/([^\/]+)\/?$/);
+      if (matchPerfil) {
         const meuUsername = localStorage.getItem('gameLibUsername');
-        return <PerfilPage username={decodeURIComponent(match[1])} meuUsername={meuUsername} />;
+        return <PerfilPage username={decodeURIComponent(matchPerfil[1])} meuUsername={meuUsername} />;
+      }
+      const matchJogo = path.match(/^\/jogo\/(\d+)\/?$/);
+      if (matchJogo) {
+        const meuUsername = localStorage.getItem('gameLibUsername');
+        return <JogoPage jogoId={parseInt(matchJogo[1], 10)} meuUsername={meuUsername} />;
       }
       return <IndexPage />;
     }
