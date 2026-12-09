@@ -261,6 +261,93 @@
     // RAWG, HLTB) — cai num placeholder se a URL não carregar.
     const capaFallback = (e) => { e.target.onerror = null; e.target.src = 'https://placehold.co/100x140/1C1929/F8FAFC?text=?'; };
 
+    // Helpers de capa exclusivos do modo de importação pendente (#43):
+    // identifica capas horizontais da Steam (ex.: header.jpg) pra exibir sem
+    // corte lateral (object-contain + fundo blur) e faz fallback em cascata
+    // (capa -> header.jpg -> placeholder) caso a arte vertical retorne 404.
+    const STEAM_CAPA_HORIZONTAL_RE = /^https?:\/\/[^/]*(?:steamstatic\.com|akamaihd\.net)\/.*\/(?:header(?:_2x)?|capsule_\d+x\d+(?:_2x)?)\.(?:jpg|jpeg|png|webp)(?:\?.*)?$/i;
+
+    function ehCapaHorizontalSteam(url) {
+      return typeof url === 'string' && STEAM_CAPA_HORIZONTAL_RE.test(url);
+    }
+
+    function obterSteamHeaderFallbackUrl(item) {
+      if (!item) return null;
+      const plat = item.plataforma_nome || item.plataforma || '';
+      if (item.identificador_externo && /^\d+$/.test(String(item.identificador_externo).trim()) && (!plat || plat === 'Steam')) {
+        return `https://cdn.akamai.steamstatic.com/steam/apps/${String(item.identificador_externo).trim()}/header.jpg`;
+      }
+      if (typeof item.capa === 'string') {
+        const match = item.capa.match(/\/steam\/apps\/(\d+)\//i);
+        if (match) {
+          return `https://cdn.akamai.steamstatic.com/steam/apps/${match[1]}/header.jpg`;
+        }
+      }
+      return null;
+    }
+
+    function CapaImportacao({ item, alt, placeholder, hoverScale }) {
+      const [etapa, setEtapa] = useState('inicial');
+      const urlInicial = (item && item.capa) || '';
+      const identificador = (item && item.identificador_externo) || '';
+
+      useEffect(() => {
+        setEtapa('inicial');
+      }, [urlInicial, identificador]);
+
+      const urlHeaderFallback = obterSteamHeaderFallbackUrl(item);
+      let srcAtual = placeholder;
+      if (etapa === 'inicial') {
+        srcAtual = urlInicial || urlHeaderFallback || placeholder;
+      } else if (etapa === 'header') {
+        srcAtual = urlHeaderFallback || placeholder;
+      }
+
+      const handleError = () => {
+        if (etapa === 'inicial') {
+          if (urlHeaderFallback && urlHeaderFallback !== urlInicial) {
+            setEtapa('header');
+          } else {
+            setEtapa('placeholder');
+          }
+        } else if (etapa === 'header') {
+          setEtapa('placeholder');
+        }
+      };
+
+      const usarModoSemCorte = etapa !== 'placeholder' && srcAtual !== placeholder && ehCapaHorizontalSteam(srcAtual);
+      const scaleClass = hoverScale ? 'transition-transform duration-500 group-hover:scale-105' : '';
+
+      if (usarModoSemCorte) {
+        return (
+          <div className="relative z-0 w-full h-full overflow-hidden bg-zl-bg flex items-center justify-center">
+            <img
+              src={srcAtual}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover scale-125 blur-md opacity-45 pointer-events-none select-none"
+            />
+            <div className="absolute inset-0 bg-zl-bg/35 pointer-events-none"></div>
+            <img
+              src={srcAtual}
+              alt={alt}
+              onError={handleError}
+              className={`relative w-full h-full object-contain drop-shadow-md ${scaleClass}`}
+            />
+          </div>
+        );
+      }
+
+      return (
+        <img
+          src={srcAtual}
+          alt={alt}
+          onError={handleError}
+          className={`w-full h-full object-cover ${scaleClass}`}
+        />
+      );
+    }
+
     // Decodifica o payload de um JWT sem verificar assinatura — só pra ler is_admin/
     // usuario_id no cliente. A verificação de verdade é sempre feita pelo backend.
     function decodeJwt(token) {
@@ -316,7 +403,7 @@
     // "duplicado na família".
     const contaDonos = (jogo) => new Set((jogo.donos || []).map(d => d.usuario_id)).size;
 
-    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly, ocultarPreviewComentario }) {
+    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly, ocultarPreviewComentario, modoImportacao }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const totalComentarios = Number(jogo.total_comentarios || 0);
 
@@ -351,8 +438,17 @@
       return (
         <div className="bg-zl-surface rounded-xl shadow-xl overflow-hidden flex flex-col justify-between transform hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 group h-full border border-white/10 hover:border-zl-brand/50">
           <div className="relative overflow-hidden aspect-[3/4]">
-            <img src={jogo.capa} alt={jogo.titulo} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" onError={(e) => { e.target.onerror = null; e.target.src='https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa'; }} />
-            <div className="absolute inset-0 bg-gradient-to-t from-zl-bg via-transparent to-transparent opacity-65"></div>
+            {modoImportacao ? (
+              <CapaImportacao
+                item={jogo}
+                alt={jogo.titulo}
+                placeholder="https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa"
+                hoverScale={true}
+              />
+            ) : (
+              <img src={jogo.capa} alt={jogo.titulo} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" onError={(e) => { e.target.onerror = null; e.target.src='https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa'; }} />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-zl-bg via-transparent to-transparent opacity-65 pointer-events-none"></div>
 
             {/* Topo Esquerdo (Yamtrack): Data de finalização se Concluído + preenchida; senão badge de Status */}
             {jogo.log_status === 'concluido' && dataTerminoFormatada ? (
@@ -1750,7 +1846,13 @@
         <div className="modal-backdrop p-4">
           <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[85vh]">
             <div className="flex items-center gap-3 px-6 py-4 border-b border-white/10">
-              <img src={pendente.capa} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
+              <div className="w-10 h-14 rounded overflow-hidden flex-shrink-0 bg-zl-bg">
+                <CapaImportacao
+                  item={pendente}
+                  alt={pendente.titulo}
+                  placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?"
+                />
+              </div>
               <h2 className="text-lg font-bold text-zl-text truncate">{pendente.titulo}</h2>
             </div>
             <div className="p-6 overflow-y-auto space-y-4 flex-grow">
@@ -2143,7 +2245,7 @@
                   {cardItems.length > 0 ? cardItems.map(item =>
                     modo === 'importacao' ? (
                       <div key={item.id} onClick={() => setResolvendoPendente(item)} className="cursor-pointer">
-                        <GameCard jogo={item} onEdit={() => {}} onDelete={handleDeleteCard} isAdmin={false} />
+                        <GameCard jogo={item} onEdit={() => {}} onDelete={handleDeleteCard} isAdmin={false} modoImportacao={true} />
                       </div>
                     ) : (
                       <GameCard

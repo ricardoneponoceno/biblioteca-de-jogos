@@ -5,6 +5,7 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('./db');
+const { resolverCapasSteamEmLote, steamLibraryCoverFallbackUrl } = require('./steam-covers');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 // Falha cedo, no boot, em vez de subir "saudável" e só quebrar na primeira
@@ -1447,7 +1448,6 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
 
     const appIdsParaInserir = [];
     const titulosParaInserir = [];
-    const capasParaInserir = [];
 
     for (const jogo of jogosSteam) {
       const appid = String(jogo.appid);
@@ -1455,11 +1455,18 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
 
       appIdsParaInserir.push(appid);
       titulosParaInserir.push(jogo.name);
-      capasParaInserir.push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`);
     }
 
     let novosPendentes = 0;
     if (appIdsParaInserir.length > 0) {
+      // Consulta IStoreBrowseService em lote apenas para os jogos pendentes —
+      // resolve library_capsule vertical (incluindo hashes da CDN) e aplica
+      // fallback pra library_600x900.jpg se algum item não vier ou a API oscilar.
+      const capasResolvidas = await resolverCapasSteamEmLote(appIdsParaInserir);
+      const capasParaInserir = appIdsParaInserir.map(
+        (appid) => capasResolvidas.get(appid) || steamLibraryCoverFallbackUrl(appid)
+      );
+
       const insertResult = await db.query(
         `INSERT INTO importacoes_pendentes (usuario_id, plataforma_id, identificador_externo, titulo, capa)
          SELECT $1, $2, u.identificador_externo, u.titulo, u.capa
