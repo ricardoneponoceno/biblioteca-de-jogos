@@ -456,14 +456,18 @@ app.get('/plataformas', async (req, res) => {
 
 // Sem apenasAdmin: gerir a própria biblioteca é ação de qualquer usuário logado.
 app.post('/posses', autenticar, async (req, res) => {
-  const { jogo_id, plataforma_id, data_aquisicao } = req.body || {};
+  const { jogo_id, plataforma_id, data_aquisicao, midia_fisica } = req.body || {};
   if (!jogo_id || !plataforma_id) {
     return res.status(400).json({ error: 'jogo_id e plataforma_id são obrigatórios.' });
   }
+  if (midia_fisica !== undefined && typeof midia_fisica !== 'boolean') {
+    return res.status(400).json({ error: 'midia_fisica deve ser um valor booleano.' });
+  }
+  const midiaFisicaVal = midia_fisica === true;
   try {
     const result = await db.query(
-      'INSERT INTO posses (usuario_id, jogo_id, plataforma_id, data_aquisicao) VALUES ($1, $2, $3, $4) RETURNING *',
-      [req.usuario.id, jogo_id, plataforma_id, data_aquisicao || null]
+      'INSERT INTO posses (usuario_id, jogo_id, plataforma_id, data_aquisicao, midia_fisica) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [req.usuario.id, jogo_id, plataforma_id, data_aquisicao || null, midiaFisicaVal]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -475,6 +479,55 @@ app.post('/posses', autenticar, async (req, res) => {
     }
     console.error('Erro ao criar posse:', err);
     res.status(500).json({ error: 'Erro ao adicionar o jogo à biblioteca.' });
+  }
+});
+
+// Issue #44: permite atualizar midia_fisica (e opcionalmente data_aquisicao)
+// de uma posse própria sem precisar excluir e readicionar o jogo.
+app.patch('/posses/:id', autenticar, async (req, res) => {
+  const posseId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(posseId) || posseId <= 0) {
+    return res.status(400).json({ error: 'id de posse inválido.' });
+  }
+
+  const { midia_fisica, data_aquisicao } = req.body || {};
+  const sets = [];
+  const params = [];
+
+  if (midia_fisica !== undefined) {
+    if (typeof midia_fisica !== 'boolean') {
+      return res.status(400).json({ error: 'midia_fisica deve ser um valor booleano.' });
+    }
+    params.push(midia_fisica);
+    sets.push(`midia_fisica = $${params.length}`);
+  }
+
+  if (data_aquisicao !== undefined) {
+    params.push(data_aquisicao || null);
+    sets.push(`data_aquisicao = $${params.length}`);
+  }
+
+  if (sets.length === 0) {
+    return res.status(400).json({ error: 'Informe ao menos um campo para atualizar (midia_fisica ou data_aquisicao).' });
+  }
+
+  try {
+    params.push(posseId, req.usuario.id);
+    const result = await db.query(
+      `UPDATE posses SET ${sets.join(', ')} WHERE id = $${params.length - 1} AND usuario_id = $${params.length} RETURNING *`,
+      params
+    );
+    if (result.rowCount > 0) {
+      return res.status(200).json(result.rows[0]);
+    }
+    const existe = await db.query('SELECT id FROM posses WHERE id = $1', [posseId]);
+    if (existe.rows.length === 0) {
+      return res.status(404).json({ error: 'Posse não encontrada.' });
+    }
+    return res.status(403).json({ error: 'Você só pode editar posses da sua própria biblioteca.' });
+  } catch (err) {
+    console.error('Erro ao atualizar posse:', err);
+    res.status(500).json({ error: 'Erro ao atualizar a posse.' });
   }
 });
 
@@ -667,6 +720,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                 p.usuario_id,
                 p.jogo_id,
                 p.data_aquisicao,
+                p.midia_fisica,
                 p.created_at AS posse_created_at,
                 pl.id AS plataforma_id,
                 pl.nome AS plataforma_nome,
@@ -683,20 +737,21 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                   'usuario_id', usuario_id,
                   'username', username,
                   'posse_id', posse_id,
-                  'plataforma_nome', plataforma_nome
+                  'plataforma_nome', plataforma_nome,
+                  'midia_fisica', midia_fisica
                 ) ORDER BY (usuario_id = $1) DESC, username, plataforma_nome) AS donos
               FROM posses_efetivas
               GROUP BY jogo_id
             ),
             cartoes AS (
               SELECT
-                posse_id, usuario_id, jogo_id, data_aquisicao, posse_created_at,
+                posse_id, usuario_id, jogo_id, data_aquisicao, midia_fisica, posse_created_at,
                 plataforma_id, plataforma_nome, username, false AS sem_posse
               FROM posses_efetivas
               WHERE usuario_id = $1
               UNION ALL
               SELECT
-                posse_id, usuario_id, jogo_id, data_aquisicao, posse_created_at,
+                posse_id, usuario_id, jogo_id, data_aquisicao, midia_fisica, posse_created_at,
                 plataforma_id, plataforma_nome, username, false AS sem_posse
               FROM (
                 SELECT DISTINCT ON (jogo_id) *
@@ -710,6 +765,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                 l.usuario_id,
                 l.jogo_id,
                 NULL::date AS data_aquisicao,
+                false AS midia_fisica,
                 l.created_at AS posse_created_at,
                 pl_l.id AS plataforma_id,
                 pl_l.nome AS plataforma_nome,
@@ -723,6 +779,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
        SELECT
          c.posse_id,
          c.data_aquisicao,
+         c.midia_fisica,
          c.posse_created_at,
          c.plataforma_id,
          c.plataforma_nome,
@@ -1307,14 +1364,16 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
         `WITH membros_dono AS (${membrosEfetivaSql(1)}),
               membros_eu AS (${membrosEfetivaSql(2)}),
               biblioteca_dono AS (
-                SELECT DISTINCT p.jogo_id, p.plataforma_id FROM posses p
+                SELECT p.jogo_id, p.plataforma_id, BOOL_OR(p.midia_fisica) AS midia_fisica
+                FROM posses p
                 JOIN membros_dono m ON m.usuario_id = p.usuario_id
+                GROUP BY p.jogo_id, p.plataforma_id
               ),
               biblioteca_eu AS (
                 SELECT DISTINCT p.jogo_id, p.plataforma_id FROM posses p
                 JOIN membros_eu m ON m.usuario_id = p.usuario_id
               )
-         SELECT ${COLUNAS_JOGO_SQL}, false AS sem_posse
+         SELECT ${COLUNAS_JOGO_SQL}, bd.midia_fisica, false AS sem_posse
          FROM biblioteca_dono bd
          JOIN biblioteca_eu be ON be.jogo_id = bd.jogo_id AND be.plataforma_id = bd.plataforma_id
          JOIN jogos j ON j.id = bd.jogo_id
@@ -1330,20 +1389,21 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
     const result = await db.query(
       `WITH membros AS (${membrosEfetivaSql(1)}),
             posses_dono AS (
-              SELECT DISTINCT p.jogo_id, p.plataforma_id
+              SELECT p.jogo_id, p.plataforma_id, BOOL_OR(p.midia_fisica) AS midia_fisica
               FROM posses p
               JOIN membros m ON m.usuario_id = p.usuario_id
+              GROUP BY p.jogo_id, p.plataforma_id
             ),
             itens_perfil AS (
-              SELECT jogo_id, plataforma_id, false AS sem_posse
+              SELECT jogo_id, plataforma_id, midia_fisica, false AS sem_posse
               FROM posses_dono
               UNION ALL
-              SELECT l_only.jogo_id, l_only.plataforma_id, true AS sem_posse
+              SELECT l_only.jogo_id, l_only.plataforma_id, false AS midia_fisica, true AS sem_posse
               FROM logs_jogo l_only
               WHERE l_only.usuario_id = $1
                 AND l_only.jogo_id NOT IN (SELECT jogo_id FROM posses_dono)
             )
-       SELECT ${COLUNAS_JOGO_SQL}, ip.sem_posse
+       SELECT ${COLUNAS_JOGO_SQL}, ip.midia_fisica, ip.sem_posse
        FROM itens_perfil ip
        JOIN jogos j ON j.id = ip.jogo_id
        LEFT JOIN plataformas pl ON pl.id = ip.plataforma_id

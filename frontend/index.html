@@ -146,6 +146,203 @@
 
     const getStatusInfo = (status) => STATUS_LOG_OPCOES.find((s) => s.value === status) || null;
 
+    // Issue #44: Mapeamento de formato físico e ícone SVG específico por plataforma
+    // (discos ópticos / UMD / Mini-Disc e cartuchos específicos de cada console).
+    const getMidiaInfoPlataforma = (plataformaNome) => {
+      const nome = (plataformaNome || '').trim().toLowerCase();
+      if (nome === 'nes') return { tipo: 'nes', descricao: 'Cartucho NES' };
+      if (nome === 'snes') return { tipo: 'snes', descricao: 'Cartucho SNES' };
+      if (nome === 'nintendo 64') return { tipo: 'n64', descricao: 'Cartucho Nintendo 64' };
+      if (nome === 'game boy / gbc') return { tipo: 'gameboy', descricao: 'Cartucho Game Boy / GBC' };
+      if (nome === 'game boy advance') return { tipo: 'gba', descricao: 'Cartucho Game Boy Advance' };
+      if (nome === 'nintendo ds') return { tipo: 'nds', descricao: 'Game Card Nintendo DS' };
+      if (nome === 'nintendo 3ds') return { tipo: 'n3ds', descricao: 'Game Card Nintendo 3DS' };
+      if (nome === 'nintendo switch 2') return { tipo: 'switch', descricao: 'Game Card Nintendo Switch 2' };
+      if (nome === 'nintendo switch') return { tipo: 'switch', descricao: 'Game Card Nintendo Switch' };
+      if (nome === 'master system') return { tipo: 'master_system', descricao: 'Cartucho Master System' };
+      if (nome === 'mega drive') return { tipo: 'mega_drive', descricao: 'Cartucho Mega Drive' };
+      if (nome === 'game gear') return { tipo: 'game_gear', descricao: 'Cartucho Game Gear' };
+      if (nome === 'ps vita') return { tipo: 'ps_vita', descricao: 'Game Card PS Vita' };
+      if (nome === 'psp') return { tipo: 'umd', descricao: 'Disco UMD (PSP)' };
+      if (nome === 'gamecube') return { tipo: 'minidisc', descricao: 'Mini-Disc (GameCube)' };
+      return { tipo: 'disc', descricao: 'Disco óptico' };
+    };
+
+    function MidiaFisicaIcon({ plataformaNome, className = 'h-3.5 w-3.5' }) {
+      const info = getMidiaInfoPlataforma(plataformaNome);
+      let conteudo = null;
+
+      switch (info.tipo) {
+        case 'nes':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4.5 2.5h15a1 1 0 0 1 1 1V19h-2.5v2.5h-12V19H3.5V3.5a1 1 0 0 1 1-1Z" />
+              <path d="M6.5 5.5h2M6.5 8h2M6.5 10.5h2M6.5 13h2" />
+              <rect x="11" y="5.5" width="6.5" height="9.5" rx="0.8" fill="currentColor" fillOpacity="0.22" />
+              <path d="M8.5 19h7" />
+            </React.Fragment>
+          );
+          break;
+        case 'snes':
+          conteudo = (
+            <React.Fragment>
+              <path d="M3 7.5C3 5 4.8 3.5 7.2 3.5h9.6C19.2 3.5 21 5 21 7.5V18h-2.8v2.5H5.8V18H3V7.5Z" />
+              <rect x="6.5" y="6.8" width="11" height="7.5" rx="1.2" fill="currentColor" fillOpacity="0.22" />
+              <path d="M8.5 18h7" />
+            </React.Fragment>
+          );
+          break;
+        case 'n64':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4 7.5Q12 2.2 20 7.5V18.5h-2.8V21H6.8v-2.5H4V7.5Z" />
+              <rect x="7" y="8.2" width="10" height="7.2" rx="1" fill="currentColor" fillOpacity="0.22" />
+              <path d="M9 18.5h6" />
+            </React.Fragment>
+          );
+          break;
+        case 'gameboy':
+          conteudo = (
+            <React.Fragment>
+              <path d="M5 3h11.5L19.5 6v15H5V3Z" />
+              <path d="M7.5 6h7" />
+              <rect x="7.5" y="9" width="9" height="8" rx="0.9" fill="currentColor" fillOpacity="0.22" />
+              <path d="M10.5 19h3" />
+            </React.Fragment>
+          );
+          break;
+        case 'gba':
+          conteudo = (
+            <React.Fragment>
+              <path d="M2.5 8.5C2.5 6 4 4.8 6.2 4.8h11.6C20 4.8 21.5 6 21.5 8.5v2h-1.8V19H4.3v-8.5H2.5v-2Z" />
+              <rect x="6.8" y="9.2" width="10.4" height="6.8" rx="1" fill="currentColor" fillOpacity="0.22" />
+              <path d="M9.5 6.8h5" />
+            </React.Fragment>
+          );
+          break;
+        case 'nds':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4.5 4h15v13.5L17 20H4.5V4Z" />
+              <rect x="7" y="6.8" width="10" height="8.5" rx="1" fill="currentColor" fillOpacity="0.22" />
+              <path d="M10.5 17.8h3" />
+            </React.Fragment>
+          );
+          break;
+        case 'n3ds':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4 4h14.5v2h2.2v3.5h-2.2V17.5L16 20H4V4Z" />
+              <rect x="6.5" y="6.8" width="9.5" height="8.5" rx="1" fill="currentColor" fillOpacity="0.22" />
+              <path d="M10 17.8h3" />
+            </React.Fragment>
+          );
+          break;
+        case 'switch':
+          conteudo = (
+            <React.Fragment>
+              <path d="M7 3a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 17 3v16.5L15 21.5H7V3Z" />
+              <rect x="9" y="5" width="6" height="11.5" rx="0.9" fill="currentColor" fillOpacity="0.22" />
+              <path d="M11 19h2" />
+            </React.Fragment>
+          );
+          break;
+        case 'master_system':
+          conteudo = (
+            <React.Fragment>
+              <path d="M3.5 4.5h17V18h-2.5v2.5H6V18H3.5V4.5Z" />
+              <rect x="6.2" y="7" width="11.6" height="8.2" rx="0.8" fill="currentColor" fillOpacity="0.22" />
+              <path d="M6.2 10.5h11.6M10 7v8.2" strokeOpacity="0.6" />
+            </React.Fragment>
+          );
+          break;
+        case 'mega_drive':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4.5 8.5C4.5 4.8 7.5 3 12 3s7.5 1.8 7.5 5.5V20.5h-15V15h1.8v-2H4.5V8.5Z" />
+              <path d="M7.2 8.5C7.2 6.6 9.2 5.6 12 5.6s4.8 1 4.8 2.9v7.5H7.2V8.5Z" fill="currentColor" fillOpacity="0.22" />
+            </React.Fragment>
+          );
+          break;
+        case 'game_gear':
+          conteudo = (
+            <React.Fragment>
+              <path d="M4 7.8C4 4.8 7 3.2 12 3.2s8 1.6 8 4.6V20.5H4V7.8Z" />
+              <path d="M8.5 5.8h7" />
+              <rect x="6.8" y="8.8" width="10.4" height="8.2" rx="1" fill="currentColor" fillOpacity="0.22" />
+            </React.Fragment>
+          );
+          break;
+        case 'ps_vita':
+          conteudo = (
+            <React.Fragment>
+              <path d="M6.5 6.5C6.5 4 8.5 2.5 12 2.5s5.5 1.5 5.5 4v13L15.5 21.5h-9v-15Z" />
+              <rect x="8.8" y="6.8" width="6.4" height="10" rx="1" fill="currentColor" fillOpacity="0.22" />
+            </React.Fragment>
+          );
+          break;
+        case 'umd':
+          conteudo = (
+            <React.Fragment>
+              <rect x="4" y="2.5" width="16" height="19" rx="3.2" />
+              <circle cx="12" cy="12" r="5.2" fill="currentColor" fillOpacity="0.18" />
+              <circle cx="12" cy="12" r="1.7" />
+              <path d="M16.2 17.8l1.6 1.2" />
+            </React.Fragment>
+          );
+          break;
+        case 'minidisc':
+          conteudo = (
+            <React.Fragment>
+              <circle cx="12" cy="12" r="8.2" fill="currentColor" fillOpacity="0.15" />
+              <circle cx="12" cy="12" r="3.6" />
+              <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+              <path d="M8.2 8.2a5.4 5.4 0 0 1 3.8-1.6" />
+            </React.Fragment>
+          );
+          break;
+        default:
+          conteudo = (
+            <React.Fragment>
+              <circle cx="12" cy="12" r="9.2" fill="currentColor" fillOpacity="0.15" />
+              <circle cx="12" cy="12" r="3.2" />
+              <circle cx="12" cy="12" r="1.1" fill="currentColor" />
+              <path d="M7.2 7.8a6.8 6.8 0 0 1 4.2-2.1" />
+            </React.Fragment>
+          );
+          break;
+      }
+
+      return (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`${className} flex-shrink-0`}
+          aria-hidden="true"
+        >
+          {conteudo}
+        </svg>
+      );
+    }
+
+    function MidiaFisicaBadge({ plataformaNome }) {
+      const info = getMidiaInfoPlataforma(plataformaNome);
+      return (
+        <span
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider leading-none flex-shrink-0"
+          title={`Mídia física — ${info.descricao}`}
+        >
+          <MidiaFisicaIcon plataformaNome={plataformaNome} className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-300" />
+          <span>Física</span>
+        </span>
+      );
+    }
+
     // Componente reutilizável da marca ZeraLogg (ícone isolado ou ícone + wordmark)
     function ZeraLoggLogo({ showWordmark = true, hideWordmarkOnMobile = false, iconHeight = 28, sizeClass = 'text-2xl sm:text-3xl', className = '' }) {
       const svgWidth = Math.round((iconHeight * 76) / 64);
@@ -403,9 +600,11 @@
     // "duplicado na família".
     const contaDonos = (jogo) => new Set((jogo.donos || []).map(d => d.usuario_id)).size;
 
-    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, isAdmin, readonly, ocultarPreviewComentario, modoImportacao }) {
+    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, onToggleMidiaFisica, isAdmin, readonly, ocultarPreviewComentario, modoImportacao }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const totalComentarios = Number(jogo.total_comentarios || 0);
+      const plataformaExibida = jogo.plataforma_nome || jogo.log_plataforma_nome || jogo.plataforma;
+      const podeAlternarMidia = !readonly && !jogo.sem_posse && !!jogo.posse_id && !!onToggleMidiaFisica;
 
       // Selo de donos (#20): quem, dentro do vínculo familiar, tem este jogo.
       // `donos` traz uma entrada por POSSE, e as minhas duas plataformas do
@@ -416,10 +615,12 @@
       // O catálogo (GET /jogos) não devolve `donos`, daí o || [].
       const donosPorPessoa = (jogo.donos || []).reduce((acc, d) => {
         const pessoa = acc.find((p) => p.usuario_id === d.usuario_id);
+        const labelPlat = d.midia_fisica ? `${d.plataforma_nome} · Física` : d.plataforma_nome;
         if (pessoa) {
           if (!pessoa.plataformas.includes(d.plataforma_nome)) pessoa.plataformas.push(d.plataforma_nome);
+          if (!pessoa.detalhes.includes(labelPlat)) pessoa.detalhes.push(labelPlat);
         } else {
-          acc.push({ usuario_id: d.usuario_id, username: d.username, plataformas: [d.plataforma_nome] });
+          acc.push({ usuario_id: d.usuario_id, username: d.username, plataformas: [d.plataforma_nome], detalhes: [labelPlat] });
         }
         return acc;
       }, []);
@@ -428,6 +629,9 @@
       const plataformasDivergem = new Set((jogo.donos || []).map((d) => d.plataforma_nome)).size > 1;
       const seloDonos = donosPorPessoa.length > 1
         ? donosPorPessoa.map((p) => (plataformasDivergem ? `${p.username} (${p.plataformas.join(', ')})` : p.username)).join(' + ')
+        : null;
+      const seloDonosTooltip = donosPorPessoa.length > 1
+        ? donosPorPessoa.map((p) => `${p.username} (${p.detalhes.join(', ')})`).join(' + ')
         : null;
 
       const statusInfo = getStatusInfo(jogo.log_status);
@@ -484,8 +688,23 @@
             )}
 
             {/* Botões de ação no hover: separados da edição canônica para não conflitar */}
-            {(onEditLog || (!readonly && (isAdmin || onDelete))) && (
+            {(onEditLog || podeAlternarMidia || (!readonly && (isAdmin || onDelete))) && (
               <div className={`absolute right-1.5 sm:right-2 ${temNota ? 'top-8 sm:top-9' : 'top-1.5 sm:top-2'} flex gap-1 sm:gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200`}>
+                {podeAlternarMidia && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onToggleMidiaFisica(jogo); }}
+                    title={jogo.midia_fisica ? 'Mídia física — clique para alterar para digital' : 'Mídia digital — clique para marcar como mídia física'}
+                    aria-label={jogo.midia_fisica ? 'Alterar para mídia digital' : 'Marcar como mídia física'}
+                    className={`p-1.5 sm:p-2 rounded-full backdrop-blur-sm shadow-lg transition-colors ${
+                      jogo.midia_fisica
+                        ? 'bg-amber-500/90 hover:bg-amber-400 text-zl-bg'
+                        : 'bg-zl-bg/85 hover:bg-amber-500 text-white hover:text-zl-bg'
+                    }`}
+                  >
+                    <MidiaFisicaIcon plataformaNome={plataformaExibida} className="h-3 w-3 sm:h-4 sm:w-4" />
+                  </button>
+                )}
                 {onEditLog && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onEditLog(jogo); }}
@@ -538,14 +757,17 @@
             </h2>
             {/* plataforma_nome é a plataforma real da posse (2a) ou do log sem posse (#5);
                 plataforma (sem sufixo) é o texto livre legado da tabela jogos. */}
-            <p className="text-[10px] sm:text-xs font-semibold text-zl-brand uppercase tracking-wide mb-2 sm:mb-3">{jogo.plataforma_nome || jogo.log_plataforma_nome || jogo.plataforma}</p>
+            <div className="flex flex-wrap items-center gap-1.5 mb-2 sm:mb-3">
+              <span className="text-[10px] sm:text-xs font-semibold text-zl-brand uppercase tracking-wide">{plataformaExibida}</span>
+              {!jogo.sem_posse && jogo.midia_fisica && <MidiaFisicaBadge plataformaNome={plataformaExibida} />}
+            </div>
             {/* Selo de origem (#20) ou indicação de "Sem posse" (#5) */}
             {jogo.sem_posse ? (
               <p className="text-[10px] sm:text-xs text-amber-400/90 -mt-2 mb-2 sm:-mt-3 sm:mb-3 truncate" title="Jogo registrado apenas no tracker (sem posse na biblioteca)">
                 Sem posse
               </p>
             ) : seloDonos ? (
-              <p className="text-[10px] sm:text-xs text-violet-300 -mt-2 mb-2 sm:-mt-3 sm:mb-3 truncate" title={`Quem tem este jogo: ${seloDonos}`}>
+              <p className="text-[10px] sm:text-xs text-violet-300 -mt-2 mb-2 sm:-mt-3 sm:mb-3 truncate" title={`Quem tem este jogo: ${seloDonosTooltip || seloDonos}`}>
                 {seloDonos}
               </p>
             ) : jogo.origem_username ? (
@@ -1049,11 +1271,16 @@
       const [selectedJogo, setSelectedJogo] = useState(jogoInicial || null);
       const [termoBusca, setTermoBusca] = useState('');
       const [possuiJogo, setPossuiJogo] = useState(true);
+      const [midiaFisica, setMidiaFisica] = useState(false);
       const [plataformaId, setPlataformaId] = useState('');
       const [dataAquisicao, setDataAquisicao] = useState('');
       const [statusInicial, setStatusInicial] = useState('planejando');
       const [saveError, setSaveError] = useState('');
       const [saving, setSaving] = useState(false);
+
+      const plataformaSelecionadaObj = plataformas.find((p) => String(p.id) === String(plataformaId));
+      const plataformaSelecionadaNome = plataformaSelecionadaObj ? plataformaSelecionadaObj.nome : '';
+      const midiaInfoSelecionada = getMidiaInfoPlataforma(plataformaSelecionadaNome);
 
       const handleAdicionar = async (e) => {
         e.preventDefault();
@@ -1065,6 +1292,7 @@
               jogo_id: selectedJogo.id,
               plataforma_id: parseInt(plataformaId, 10),
               data_aquisicao: dataAquisicao || null,
+              midia_fisica: midiaFisica,
             });
           } else {
             await axios.put(`${BACKEND_URL}/logs-jogo/${selectedJogo.id}`, {
@@ -1131,10 +1359,32 @@
                     </select>
                   </div>
                   {possuiJogo ? (
-                    <div className="space-y-2">
-                      <label className="block text-sm font-semibold text-zl-muted">Data de aquisição (opcional)</label>
-                      <input type="date" value={dataAquisicao} onChange={(e) => setDataAquisicao(e.target.value)} className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text" />
-                    </div>
+                    <React.Fragment>
+                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-zl-bg/70 border border-white/10 cursor-pointer hover:border-amber-400/40 transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={midiaFisica}
+                          onChange={(e) => setMidiaFisica(e.target.checked)}
+                          className="mt-0.5 form-checkbox accent-amber-500"
+                        />
+                        <div className="text-sm">
+                          <div className="font-semibold text-zl-text flex items-center gap-1.5">
+                            <MidiaFisicaIcon plataformaNome={plataformaSelecionadaNome} className={`h-4 w-4 ${midiaFisica ? 'text-amber-300' : 'text-zl-muted'}`} />
+                            <span>Mídia física</span>
+                            {plataformaSelecionadaNome && (
+                              <span className="text-xs font-normal text-zl-muted">({midiaInfoSelecionada.descricao})</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zl-muted">
+                            Desmarcado = mídia digital (padrão). Marque se você possui a cópia física deste jogo.
+                          </div>
+                        </div>
+                      </label>
+                      <div className="space-y-2">
+                        <label className="block text-sm font-semibold text-zl-muted">Data de aquisição (opcional)</label>
+                        <input type="date" value={dataAquisicao} onChange={(e) => setDataAquisicao(e.target.value)} className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text" />
+                      </div>
+                    </React.Fragment>
                   ) : (
                     <div className="space-y-2">
                       <label className="block text-sm font-semibold text-zl-muted">Status inicial</label>
@@ -1143,7 +1393,7 @@
                       </select>
                     </div>
                   )}
-                  {!jogoInicial && <button type="button" onClick={() => setSelectedJogo(null)} className="text-sm text-zl-muted hover:text-zl-text underline">Voltar pra busca</button>}
+                  {!jogoInicial && <button type="button" onClick={() => { setSelectedJogo(null); setMidiaFisica(false); }} className="text-sm text-zl-muted hover:text-zl-text underline">Voltar pra busca</button>}
                 </form>
               )}
             </div>
@@ -1923,7 +2173,7 @@
       // so_duplicados guarda '' ou '1', e não booleano, pra não quebrar o
       // "Exibindo X de Y" — ele decide se há filtro ativo testando os valores
       // contra '', e um false contaria como filtro sempre ligado.
-      const [filters, setFilters] = useState({ titulo: '', plataforma: '', genero: '', status_log: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' });
+      const [filters, setFilters] = useState({ titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' });
 
       const handleAuthSuccess = () => {
         const payload = decodeJwt(localStorage.getItem('gameLibToken'));
@@ -2003,7 +2253,7 @@
       useEffect(() => { fetchPendentes(); }, [fetchPendentes]);
 
       const handleFilterChange = (e) => setFilters(p => ({ ...p, [e.target.name]: e.target.value }));
-      const filtrosVazios = { titulo: '', plataforma: '', genero: '', status_log: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' };
+      const filtrosVazios = { titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' };
 
       // Troca de modo sempre reseta os filtros — o dropdown de plataforma lista
       // conjuntos diferentes em cada modo (plataformas reais da posse vs. o
@@ -2061,6 +2311,26 @@
         }
       };
 
+      // Issue #44: alternância rápida Digital ↔ Física em posses próprias sem excluir o jogo.
+      const handleToggleMidiaFisica = async (item) => {
+        if (!item || item.sem_posse || !item.posse_id || item.origem_username) return;
+        const novoValor = !item.midia_fisica;
+        setBiblioteca((prev) => prev.map((b) => {
+          if (b.posse_id !== item.posse_id) return b;
+          const novosDonos = (b.donos || []).map((d) =>
+            d.posse_id === item.posse_id ? { ...d, midia_fisica: novoValor } : d
+          );
+          return { ...b, midia_fisica: novoValor, donos: novosDonos };
+        }));
+        try {
+          await axios.patch(`${BACKEND_URL}/posses/${item.posse_id}`, { midia_fisica: novoValor });
+          fetchBiblioteca(true);
+        } catch (err) {
+          fetchBiblioteca(true);
+          alert((err.response && err.response.data && err.response.data.error) || 'Erro ao atualizar tipo de mídia.');
+        }
+      };
+
       // Exclui o jogo canônico (não uma posse) — posses.jogo_id tem ON DELETE
       // CASCADE, então isso apaga a posse de QUALQUER pessoa que tenha esse
       // jogo, não só a de quem está excluindo. O confirm avisa disso de propósito.
@@ -2104,6 +2374,12 @@
           if (filters.status_log === 'sem_posse') return !!item.sem_posse;
           return item.log_status === filters.status_log;
         })
+        .filter(item => {
+          if (!filters.midia) return true;
+          if (filters.midia === 'fisica') return !item.sem_posse && !!item.midia_fisica;
+          if (filters.midia === 'digital') return !item.sem_posse && !item.midia_fisica;
+          return true;
+        })
         .filter(item => !filters.gameplay_min || item.gameplay_minutos >= filters.gameplay_min * 60)
         .filter(item => !filters.gameplay_max || item.gameplay_minutos <= filters.gameplay_max * 60)
         .filter(item => !filters.metacritic_min || item.metacritic >= filters.metacritic_min)
@@ -2137,6 +2413,7 @@
       // que parece defeito. Olha a biblioteca inteira, não a já filtrada,
       // senão o botão some quando o próprio filtro esvazia a lista.
       const temDuplicados = biblioteca.some(item => contaDonos(item) > 1);
+      const temMidiaFisica = biblioteca.some(item => !item.sem_posse && !!item.midia_fisica);
 
       return (
         <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
@@ -2215,6 +2492,13 @@
                       <input name="metacritic_min" type="number" value={filters.metacritic_min} onChange={handleFilterChange} placeholder="Meta Min" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                       <input name="metacritic_max" type="number" value={filters.metacritic_max} onChange={handleFilterChange} placeholder="Meta Máx" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                     </div>
+                    {modo === 'biblioteca' && (temMidiaFisica || filters.midia) && (
+                      <select name="midia" value={filters.midia} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
+                        <option value="">Todas as mídias</option>
+                        <option value="fisica">Mídia física</option>
+                        <option value="digital">Mídia digital</option>
+                      </select>
+                    )}
                     {/* Filtro de duplicados (#21) — só faz sentido quando há
                         com quem duplicar, então some se não houver ninguém de
                         vínculo familiar na lista. Guarda string, não booleano:
@@ -2254,6 +2538,7 @@
                         onEdit={(j)=>{setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');setEditingGame(j);setIsModalOpen(true);}}
                         onEditLog={(j)=>setEditingLogGame(j)}
                         onOpenComments={(j)=>setCommentsGame(j)}
+                        onToggleMidiaFisica={modo === 'biblioteca' ? handleToggleMidiaFisica : undefined}
                         onDelete={handleDeleteCard}
                         isAdmin={isAdmin && modo === 'catalogo'}
                         readonly={modo !== 'catalogo' && !!item.origem_username}
@@ -3429,7 +3714,7 @@
       const [emComum, setEmComum] = useState(false);
       const [abaVinculosModal, setAbaVinculosModal] = useState(null);
       const [isEditarPerfilOpen, setIsEditarPerfilOpen] = useState(false);
-      const [filters, setFilters] = useState({ titulo: '', plataforma: '', genero: '', status_log: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '' });
+      const [filters, setFilters] = useState({ titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '' });
 
       const meuId = React.useMemo(() => {
         const payload = decodeJwt(localStorage.getItem('gameLibToken'));
@@ -3482,6 +3767,7 @@
       const handleFilterChange = (e) => setFilters((p) => ({ ...p, [e.target.name]: e.target.value }));
 
       const plataformasComJogo = Array.from(new Set(biblioteca.map((j) => j.plataforma_nome).filter(Boolean))).sort();
+      const temMidiaFisica = biblioteca.some((j) => !j.sem_posse && !!j.midia_fisica);
 
       // Mesmo shape que a index espera do GameCard: precisa de "id" (usa
       // jogo_id, já que não há posse_id aqui — não revelar origem é o ponto).
@@ -3494,6 +3780,12 @@
           if (filters.status_log === 'sem_status') return !j.log_status;
           if (filters.status_log === 'sem_posse') return !!j.sem_posse;
           return j.log_status === filters.status_log;
+        })
+        .filter((j) => {
+          if (!filters.midia) return true;
+          if (filters.midia === 'fisica') return !j.sem_posse && !!j.midia_fisica;
+          if (filters.midia === 'digital') return !j.sem_posse && !j.midia_fisica;
+          return true;
         })
         .filter((j) => !filters.gameplay_min || j.gameplay_minutos >= filters.gameplay_min * 60)
         .filter((j) => !filters.gameplay_max || j.gameplay_minutos <= filters.gameplay_max * 60)
@@ -3632,6 +3924,13 @@
                 <input name="metacritic_min" type="number" value={filters.metacritic_min} onChange={handleFilterChange} placeholder="Meta Min" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                 <input name="metacritic_max" type="number" value={filters.metacritic_max} onChange={handleFilterChange} placeholder="Meta Máx" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
               </div>
+              {(temMidiaFisica || filters.midia) && (
+                <select name="midia" value={filters.midia} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
+                  <option value="">Todas as mídias</option>
+                  <option value="fisica">Mídia física</option>
+                  <option value="digital">Mídia digital</option>
+                </select>
+              )}
               {/* "Em comum" — filtro, não seção separada (decisão registrada na
                   wiki). Desligado por padrão; se a chamada falhar (403, não são
                   amigos), volta sozinho e o checkbox destrava de novo. */}

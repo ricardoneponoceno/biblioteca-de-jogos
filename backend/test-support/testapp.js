@@ -60,10 +60,11 @@ async function startTestApp() {
       );
       return r.rows[0].id;
     },
-    async criarPosse(usuarioId, jogoId, plataformaId) {
+    async criarPosse(usuarioId, jogoId, plataformaId, opts = {}) {
+      const midiaFisica = opts.midia_fisica === true;
       const r = await pool.query(
-        'INSERT INTO posses (usuario_id, jogo_id, plataforma_id) VALUES ($1, $2, $3) RETURNING id',
-        [usuarioId, jogoId, plataformaId]
+        'INSERT INTO posses (usuario_id, jogo_id, plataforma_id, midia_fisica) VALUES ($1, $2, $3, $4) RETURNING id',
+        [usuarioId, jogoId, plataformaId, midiaFisica]
       );
       return { id: r.rows[0].id };
     },
