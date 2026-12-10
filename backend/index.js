@@ -96,11 +96,16 @@ function autenticar(req, res, next) {
 // Relê is_admin do banco em vez de confiar no claim do token: senão uma demoção
 // (is_admin -> false no banco) nunca teria efeito, porque o token antigo — e cada
 // token renovado a partir dele — continuaria dizendo is_admin: true pra sempre.
+async function verificarIsAdmin(usuarioId) {
+  const result = await db.query('SELECT is_admin FROM usuarios WHERE id = $1', [usuarioId]);
+  const usuario = result.rows[0];
+  return !!(usuario && usuario.is_admin);
+}
+
 async function apenasAdmin(req, res, next) {
   try {
-    const result = await db.query('SELECT is_admin FROM usuarios WHERE id = $1', [req.usuario.id]);
-    const usuario = result.rows[0];
-    if (!usuario || !usuario.is_admin) {
+    const ehAdmin = await verificarIsAdmin(req.usuario.id);
+    if (!ehAdmin) {
       return res.status(403).json({ error: 'Apenas administradores podem realizar esta ação.' });
     }
     next();
@@ -170,12 +175,14 @@ app.get('/generos', async (req, res) => {
 });
 
 app.get('/jogos', async (req, res) => {
-    const { titulo, plataforma, genero, gameplay_min, gameplay_max, metacritic_min, metacritic_max } = req.query;
+    const { titulo, plataforma, genero, gameplay_min, gameplay_max, metacritic_min, metacritic_max, faltando, ordem } = req.query;
     let query = `
       SELECT 
         j.*, 
         (SELECT array_agg(g.name) FROM generos g JOIN jogo_generos jg ON g.id = jg.genero_id WHERE jg.game_id = j.id) as generos,
-        (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') as total_comentarios
+        (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') as total_comentarios,
+        (SELECT count(*)::int FROM posses p WHERE p.jogo_id = j.id) as total_posses,
+        (SELECT count(*)::int FROM logs_jogo lg WHERE lg.jogo_id = j.id) as total_logs
       FROM jogos j
     `;
     const whereClauses = [];
@@ -211,12 +218,32 @@ app.get('/jogos', async (req, res) => {
         whereClauses.push(`g_filter.name = $${paramIndex++}`);
         values.push(genero);
     }
+    if (faltando === 'sem_capa') {
+        whereClauses.push(`(j.capa IS NULL OR btrim(j.capa) = '')`);
+    } else if (faltando === 'sem_generos') {
+        whereClauses.push(`NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id)`);
+    } else if (faltando === 'sem_hltb') {
+        whereClauses.push(`(j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0)`);
+    } else if (faltando === 'sem_metacritic') {
+        whereClauses.push(`j.metacritic IS NULL`);
+    } else if (faltando === 'sem_rawg') {
+        whereClauses.push(`j.rawg_id IS NULL`);
+    } else if (faltando === 'incompletos') {
+        whereClauses.push(`((j.capa IS NULL OR btrim(j.capa) = '') OR NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id) OR j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0 OR j.metacritic IS NULL)`);
+    }
 
     if (whereClauses.length > 0) {
         query += ` WHERE ${whereClauses.join(' AND ')}`;
     }
-    
-    query += ` GROUP BY j.id ORDER BY j.titulo ASC`;
+
+    let orderBySql = 'j.titulo ASC';
+    if (ordem === 'recentes') {
+        orderBySql = 'j.id DESC';
+    } else if (ordem === 'antigos') {
+        orderBySql = 'j.id ASC';
+    }
+
+    query += ` GROUP BY j.id ORDER BY ${orderBySql}`;
 
     try {
         const [filteredResult, totalResult] = await Promise.all([
@@ -328,6 +355,7 @@ app.delete('/jogos/:id', autenticar, apenasAdmin, async (req, res) => {
     const client = await db.getClient();
     try {
         await client.query('BEGIN');
+        await client.query('DELETE FROM importacoes_pendentes WHERE jogo_id = $1', [id]);
         await client.query('DELETE FROM jogo_generos WHERE game_id = $1', [id]);
         const result = await client.query('DELETE FROM jogos WHERE id = $1', [id]);
         await client.query('COMMIT');
@@ -838,6 +866,22 @@ app.post('/vinculos', autenticar, async (req, res) => {
     return res.status(400).json({ error: 'Não é possível criar um vínculo consigo mesmo.' });
   }
   try {
+    // Contas de administrador (curadoria) não participam da rede social.
+    const [solicitanteAdmin, destResult] = await Promise.all([
+      verificarIsAdmin(req.usuario.id),
+      db.query('SELECT id, is_admin FROM usuarios WHERE id = $1', [destinatario_id]),
+    ]);
+    if (solicitanteAdmin) {
+      return res.status(403).json({ error: 'Contas de administrador não participam de vínculos sociais.' });
+    }
+    const destinatario = destResult.rows[0];
+    if (!destinatario) {
+      return res.status(400).json({ error: 'Usuário destinatário inexistente.' });
+    }
+    if (destinatario.is_admin) {
+      return res.status(404).json({ error: 'Usuário destinatário não encontrado.' });
+    }
+
     // Convite reverso: se a outra pessoa já tem um pedido pendente pra mim
     // (mesmo tipo), pedir de volta aceita o dela em vez de criar um segundo
     // registro — evita duas linhas espelhadas representando a mesma relação.
@@ -1150,6 +1194,7 @@ app.get('/usuarios', autenticar, async (req, res) => {
        AND vf.par_menor_id = LEAST($1, u.id)
        AND vf.par_maior_id = GREATEST($1, u.id)
       WHERE u.id <> $1
+        AND u.is_admin = false
     `;
 
     let result;
@@ -1211,7 +1256,7 @@ app.get('/usuarios', autenticar, async (req, res) => {
 app.get('/usuarios/:username/perfil', autenticar, async (req, res) => {
   const { username } = req.params;
   try {
-    const usuarioResult = await db.query('SELECT id, username, bio, avatar_url FROM usuarios WHERE username = $1', [username]);
+    const usuarioResult = await db.query('SELECT id, username, bio, avatar_url FROM usuarios WHERE username = $1 AND is_admin = false', [username]);
     if (usuarioResult.rows.length === 0) {
       return res.status(404).json({ error: 'Usuário não encontrado.' });
     }
@@ -1268,7 +1313,7 @@ app.get('/usuarios/:username/perfil', autenticar, async (req, res) => {
 app.get('/usuarios/:username/vinculos', autenticar, async (req, res) => {
   const { username } = req.params;
   try {
-    const usuarioResult = await db.query('SELECT id FROM usuarios WHERE username = $1', [username]);
+    const usuarioResult = await db.query('SELECT id FROM usuarios WHERE username = $1 AND is_admin = false', [username]);
     if (usuarioResult.rows.length === 0) {
       return res.status(404).json({ error: 'Usuário não encontrado.' });
     }
@@ -1286,6 +1331,7 @@ app.get('/usuarios/:username/vinculos', autenticar, async (req, res) => {
          ELSE v.solicitante_id
        END
        WHERE v.status = 'aceito'
+         AND u.is_admin = false
          AND (v.solicitante_id = $1 OR v.destinatario_id = $1)
        ORDER BY u.username ASC`,
       [donoId]
@@ -1343,7 +1389,7 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
   const { username } = req.params;
   const emComum = req.query.em_comum === 'true';
   try {
-    const usuarioResult = await db.query('SELECT id FROM usuarios WHERE username = $1', [username]);
+    const usuarioResult = await db.query('SELECT id FROM usuarios WHERE username = $1 AND is_admin = false', [username]);
     if (usuarioResult.rows.length === 0) {
       return res.status(404).json({ error: 'Usuário não encontrado.' });
     }
@@ -1490,28 +1536,53 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
       return res.status(422).json({ error: 'Não foi possível ler a biblioteca da Steam. Confira se o perfil e os "detalhes do jogo" estão públicos nas configurações de privacidade da Steam.' });
     }
 
-    // Limpa TUDO que sobrou do usuário (qualquer plataforma, não só Steam)
-    // antes de popular do zero — evita pendente obsoleto (capa/dado de uma
-    // rodada anterior, dessa ou de outra plataforma) coexistindo com o import
-    // fresco. Se a pessoa ainda quiser ver os pendentes de outra plataforma,
-    // é só rodar a importação daquela de novo — nada se perde de verdade, o
-    // que já virou posse continua fora da lista graças à checagem abaixo. Só
-    // depois de confirmar que a Steam respondeu (jogosSteam acima) — assim
-    // uma falha na chamada não apaga pendentes válidos à toa.
-    await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+    const ehAdmin = await verificarIsAdmin(req.usuario.id);
 
-    const possesExistentesResult = await db.query(
-      'SELECT identificador_externo FROM posses WHERE usuario_id = $1 AND plataforma_id = $2 AND identificador_externo IS NOT NULL',
-      [req.usuario.id, conta.plataforma_id]
-    );
-    const appIdsComPosse = new Set(possesExistentesResult.rows.map((r) => String(r.identificador_externo)));
+    // Limpa os pendentes não resolvidos (ou toda a staging em contas comuns)
+    // antes de popular do zero — evita pendente obsoleto coexistindo com o import
+    // fresco. Para admin, preserva registros já resolvidos (jogo_id IS NOT NULL)
+    // para lembrar appids já associados ao catálogo global entre Steam IDs diferentes
+    // sem criar posses falsas na conta admin.
+    if (ehAdmin) {
+      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
+    } else {
+      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+    }
+
+    let appIdsJaConhecidos;
+    let titulosNoCatalogo = null;
+    if (ehAdmin) {
+      const [possesGlobaisRes, resolvidosRes, titulosRes] = await Promise.all([
+        db.query(
+          'SELECT DISTINCT identificador_externo FROM posses WHERE plataforma_id = $1 AND identificador_externo IS NOT NULL',
+          [conta.plataforma_id]
+        ),
+        db.query(
+          'SELECT DISTINCT identificador_externo FROM importacoes_pendentes WHERE plataforma_id = $1 AND jogo_id IS NOT NULL AND identificador_externo IS NOT NULL',
+          [conta.plataforma_id]
+        ),
+        db.query('SELECT DISTINCT LOWER(BTRIM(titulo)) AS titulo_norm FROM jogos WHERE titulo IS NOT NULL'),
+      ]);
+      appIdsJaConhecidos = new Set([
+        ...possesGlobaisRes.rows.map((r) => String(r.identificador_externo)),
+        ...resolvidosRes.rows.map((r) => String(r.identificador_externo)),
+      ]);
+      titulosNoCatalogo = new Set(titulosRes.rows.map((r) => r.titulo_norm));
+    } else {
+      const possesExistentesResult = await db.query(
+        'SELECT identificador_externo FROM posses WHERE usuario_id = $1 AND plataforma_id = $2 AND identificador_externo IS NOT NULL',
+        [req.usuario.id, conta.plataforma_id]
+      );
+      appIdsJaConhecidos = new Set(possesExistentesResult.rows.map((r) => String(r.identificador_externo)));
+    }
 
     const appIdsParaInserir = [];
     const titulosParaInserir = [];
 
     for (const jogo of jogosSteam) {
       const appid = String(jogo.appid);
-      if (appIdsComPosse.has(appid)) continue;
+      if (appIdsJaConhecidos.has(appid)) continue;
+      if (titulosNoCatalogo && typeof jogo.name === 'string' && titulosNoCatalogo.has(jogo.name.trim().toLowerCase())) continue;
 
       appIdsParaInserir.push(appid);
       titulosParaInserir.push(jogo.name);
@@ -1595,7 +1666,15 @@ app.patch('/importacoes-pendentes/:id', autenticar, async (req, res) => {
       return res.status(409).json({ error: 'Essa importação já foi resolvida.' });
     }
 
+    const ehAdmin = await verificarIsAdmin(req.usuario.id);
+
     await client.query('UPDATE importacoes_pendentes SET jogo_id = $1, resolvido_em = now() WHERE id = $2', [jogo_id, id]);
+
+    if (ehAdmin) {
+      await client.query('COMMIT');
+      return res.status(200).json({ id: pendente.id, jogo_id, modo_catalogo: true });
+    }
+
     const posseResult = await client.query(
       `INSERT INTO posses (usuario_id, jogo_id, plataforma_id, identificador_externo)
        VALUES ($1, $2, $3, $4)
@@ -1643,7 +1722,12 @@ app.delete('/importacoes-pendentes/:id', autenticar, async (req, res) => {
 // já ignora o que já foi resolvido.
 app.delete('/importacoes-pendentes', autenticar, async (req, res) => {
   try {
-    await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+    const ehAdmin = await verificarIsAdmin(req.usuario.id);
+    if (ehAdmin) {
+      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
+    } else {
+      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+    }
     res.status(204).send();
   } catch (err) {
     console.error('Erro ao limpar importações pendentes:', err);

@@ -31,17 +31,18 @@ async function startTestApp() {
     // Cria um usuário direto no banco (sem passar pelo bcrypt de /registro,
     // que é lento e irrelevante pro que estes testes verificam) e devolve um
     // token no mesmo formato que assinarToken() gera no app.
-    async criarUsuario(username) {
+    async criarUsuario(username, opts = {}) {
+      const isAdmin = opts.isAdmin === true;
       const r = await pool.query(
-        "INSERT INTO usuarios (username, password_hash) VALUES ($1, 'x') RETURNING id",
-        [username]
+        "INSERT INTO usuarios (username, password_hash, is_admin) VALUES ($1, 'x', $2) RETURNING id",
+        [username, isAdmin]
       );
       const id = r.rows[0].id;
-      const token = jwt.sign({ usuario_id: id, is_admin: false }, process.env.JWT_SECRET, {
+      const token = jwt.sign({ usuario_id: id, is_admin: isAdmin }, process.env.JWT_SECRET, {
         expiresIn: '30d',
         algorithm: 'HS256',
       });
-      return { id, username, token };
+      return { id, username, token, is_admin: isAdmin };
     },
     // Fixtures pra 3b-ii (perfil/biblioteca) — `jogos.plataforma` é a coluna
     // legada NOT NULL (Fase 2f ainda não rodou), sem relação com a

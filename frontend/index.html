@@ -731,7 +731,7 @@
                 {!readonly && onDelete && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onDelete(jogo); }}
-                    title={jogo.sem_posse ? 'Remover registro do tracker' : 'Remover da biblioteca'}
+                    title={isAdmin ? 'Excluir do catálogo' : (jogo.sem_posse ? 'Remover registro do tracker' : 'Remover da biblioteca')}
                     className="p-1.5 sm:p-2 bg-zl-bg/85 hover:bg-red-600 text-white rounded-full backdrop-blur-sm shadow-lg transition-colors"
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4" viewBox="0 0 20 20" fill="currentColor">
@@ -1000,14 +1000,29 @@
             { key: 'capa', label: 'Capa', val: selected && selected.image_url ? 'imagem' : null } ];
       const otherLinked = source === 'rawg' ? formData.hltb_id : formData.rawg_id;
       const otherLabel = source === 'rawg' ? 'HLTB' : 'RAWG';
-      const badge = (label, id) => <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${id ? 'bg-green-600/20 text-green-400 border border-green-600/30' : 'bg-gray-700 text-gray-500'}`}>{label}{id ? ` ✓ ${id}` : ''}</span>;
+      const badge = (label, id, fieldKey) => (
+        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded ${id ? 'bg-green-600/20 text-green-400 border border-green-600/30' : 'bg-gray-700 text-gray-500'}`}>
+          <span>{label}{id ? ` ✓ ${id}` : ''}</span>
+          {id && fieldKey ? (
+            <button
+              type="button"
+              onClick={() => setFormData((p) => Object.assign({}, p, { [fieldKey]: null }))}
+              title={`Remover vínculo ${label}`}
+              aria-label={`Remover vínculo ${label}`}
+              className="ml-0.5 text-green-300 hover:text-red-300 transition-colors leading-none"
+            >
+              ×
+            </button>
+          ) : null}
+        </span>
+      );
 
       return (
         <div className="modal-backdrop p-4">
           <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-5xl overflow-hidden border border-white/10 flex flex-col max-h-[92vh]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
               <h2 className="text-2xl font-bold text-zl-text">{jogo ? 'Editar Jogo' : 'Adicionar Jogo ao Catálogo'}</h2>
-              <div className="flex items-center gap-2">{badge('RAWG', formData.rawg_id)}{badge('HLTB', formData.hltb_id)}</div>
+              <div className="flex items-center gap-2">{badge('RAWG', formData.rawg_id, 'rawg_id')}{badge('HLTB', formData.hltb_id, 'hltb_id')}</div>
             </div>
             {saveError && <div className="mx-6 mt-4 px-4 py-2.5 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{saveError}</div>}
 
@@ -1022,6 +1037,9 @@
                     <label className="block text-sm font-semibold text-zl-muted">Plataforma</label>
                     <select name="plataforma" value={formData.plataforma} onChange={handleChange} required className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
                       <option value="" disabled>Selecione...</option>
+                      {formData.plataforma && !PLATAFORMAS.includes(formData.plataforma) && (
+                        <option value={formData.plataforma}>{formData.plataforma}</option>
+                      )}
                       {PLATAFORMAS.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   </div>
@@ -1784,7 +1802,7 @@
     // e criar/editar o próprio comentário abrindo o LogJogoModal.
     // Issue #42: Exibe SpoilerComentariosModal antes de revelar os comentários
     // quando o usuário logado ainda não concluiu o jogo e há reviews de terceiros.
-    function ComentariosJogoModal({ jogo, plataformas, onClose, onLogChanged }) {
+    function ComentariosJogoModal({ jogo, plataformas, onClose, onLogChanged, isAdmin }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const [dadosJogo, setDadosJogo] = useState(null);
       const [comentarios, setComentarios] = useState([]);
@@ -1859,7 +1877,7 @@
         );
       }
 
-      if (!carregando && !erro && !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios)) {
+      if (!isAdmin && !carregando && !erro && !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios)) {
         return (
           <SpoilerComentariosModal
             onAbrirMesmoAssim={() => setSpoilerLiberado(true)}
@@ -1939,14 +1957,16 @@
               </div>
 
               <div className="bg-zl-bg p-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setEditandoMeuLog(true)}
-                  disabled={carregando}
-                  className="px-4 py-2 bg-zl-accent hover:bg-zl-accent-hover disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow transition-colors"
-                >
-                  {temMeuComentario ? 'Editar meu comentário' : 'Escrever comentário'}
-                </button>
+                {!isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditandoMeuLog(true)}
+                    disabled={carregando}
+                    className="px-4 py-2 bg-zl-accent hover:bg-zl-accent-hover disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow transition-colors"
+                  >
+                    {temMeuComentario ? 'Editar meu comentário' : 'Escrever comentário'}
+                  </button>
+                ) : <div />}
                 <button
                   type="button"
                   onClick={onClose}
@@ -1977,7 +1997,7 @@
     // Fase 4e da #4: vincular a conta Steam e disparar a importação (staging
     // em importacoes_pendentes). A revisão dos pendentes é a Fase 4f — aqui só
     // confirma quantos entraram.
-    function ImportarSteamModal({ onClose, plataformaId, onImportado }) {
+    function ImportarSteamModal({ onClose, plataformaId, onImportado, isAdmin }) {
       const [contaAtual, setContaAtual] = useState(null);
       const [carregando, setCarregando] = useState(true);
       const [steamId, setSteamId] = useState('');
@@ -2033,9 +2053,14 @@
         <div className="modal-backdrop p-4">
           <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-white/10">
             <div className="px-6 py-4 border-b border-white/10">
-              <h2 className="text-xl font-bold text-zl-text">Importar da Steam</h2>
+              <h2 className="text-xl font-bold text-zl-text">{isAdmin ? 'Importar da Steam para o Catálogo Global' : 'Importar da Steam'}</h2>
             </div>
             <div className="p-6 space-y-4">
+              {isAdmin && (
+                <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                  Informe o SteamID64 de qualquer perfil público para popular o catálogo global. Jogos já cadastrados são ignorados e nenhuma posse será criada na conta admin.
+                </p>
+              )}
               {carregando ? (
                 <div className="text-zl-accent text-sm animate-pulse">Carregando...</div>
               ) : (
@@ -2076,7 +2101,7 @@
     // já existente (reaproveita BuscaJogoExistente), ou "não encontrei" delega
     // pro GameFormModal de sempre (pré-preenchido, ver GameFormModal). Não
     // pergunta plataforma/data: já são conhecidas, vieram da importação.
-    function ResolverImportacaoModal({ pendente, onResolvido, onCancel, onCadastrarNovo }) {
+    function ResolverImportacaoModal({ pendente, onResolvido, onCancel, onCadastrarNovo, isAdmin }) {
       const [termoBusca, setTermoBusca] = useState(pendente.titulo || '');
       const [resolvendo, setResolvendo] = useState(false);
       const [erro, setErro] = useState('');
@@ -2106,6 +2131,11 @@
               <h2 className="text-lg font-bold text-zl-text truncate">{pendente.titulo}</h2>
             </div>
             <div className="p-6 overflow-y-auto space-y-4 flex-grow">
+              {isAdmin && (
+                <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-2.5">
+                  Modo curadoria: vincular a um jogo existente ou cadastrar novo apenas atualiza o catálogo global (sem criar posse pessoal).
+                </p>
+              )}
               {erro && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{erro}</div>}
               {resolvendo ? (
                 <div className="text-zl-accent text-sm animate-pulse">Resolvendo...</div>
@@ -2133,10 +2163,19 @@
       // não mais o catálogo inteiro — cada item já vem com o dado do jogo
       // agregado (GET /biblioteca), mais posse_id/plataforma_nome/plataforma_id.
       const [biblioteca, setBiblioteca] = useState([]);
-      // Fase 2g/4f: três modos da index — 'biblioteca' (padrão), 'catalogo'
-      // (admin, GET /jogos) e 'importacao' (revisão de importacoes_pendentes).
-      // Só um ativo por vez; catálogo exige is_admin, os outros dois não.
-      const [modo, setModo] = useState('biblioteca');
+      const [isAdmin, setIsAdmin] = useState(() => {
+        const token = localStorage.getItem('gameLibToken');
+        const payload = token && decodeJwt(token);
+        return !!(payload && payload.is_admin);
+      });
+      // Fase 2g/4f: três modos da index — 'biblioteca' (padrão pra usuários),
+      // 'catalogo' (padrão pra contas is_admin = true, GET /jogos) e 'importacao'
+      // (revisão de importacoes_pendentes). Só um ativo por vez.
+      const [modo, setModo] = useState(() => {
+        const token = localStorage.getItem('gameLibToken');
+        const payload = token && decodeJwt(token);
+        return (payload && payload.is_admin) ? 'catalogo' : 'biblioteca';
+      });
       const [catalogo, setCatalogo] = useState([]);
       const [totalCatalogo, setTotalCatalogo] = useState(0);
       const [pendentes, setPendentes] = useState([]);
@@ -2163,21 +2202,20 @@
       const [novoJogoParaPosse, setNovoJogoParaPosse] = useState(false);
       const [jogoParaPosseInicial, setJogoParaPosseInicial] = useState(null);
       const [tituloInicialNovoJogo, setTituloInicialNovoJogo] = useState('');
-      const [isAdmin, setIsAdmin] = useState(() => {
-        const token = localStorage.getItem('gameLibToken');
-        const payload = token && decodeJwt(token);
-        return !!(payload && payload.is_admin);
-      });
       const [usuarioUsername, setUsuarioUsername] = useState(() => localStorage.getItem('gameLibUsername'));
       const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
       // so_duplicados guarda '' ou '1', e não booleano, pra não quebrar o
       // "Exibindo X de Y" — ele decide se há filtro ativo testando os valores
       // contra '', e um false contaria como filtro sempre ligado.
-      const [filters, setFilters] = useState({ titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' });
+      const filtrosVazios = { titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '', faltando: '', ordem: '' };
+      const [filters, setFilters] = useState(filtrosVazios);
 
       const handleAuthSuccess = () => {
         const payload = decodeJwt(localStorage.getItem('gameLibToken'));
-        setIsAdmin(!!(payload && payload.is_admin));
+        const admin = !!(payload && payload.is_admin);
+        setIsAdmin(admin);
+        setModo(admin ? 'catalogo' : 'biblioteca');
+        setFilters(filtrosVazios);
         setUsuarioUsername(localStorage.getItem('gameLibUsername'));
         setIsAuthModalOpen(false);
       };
@@ -2187,6 +2225,8 @@
         localStorage.removeItem('gameLibUsername');
         localStorage.removeItem('gameLibAvatarUrl');
         setIsAdmin(false);
+        setModo('biblioteca');
+        setFilters(filtrosVazios);
         setUsuarioUsername(null);
       };
 
@@ -2226,15 +2266,19 @@
       // no cliente como a biblioteca pessoal (2d) faz.
       const fetchCatalogo = useCallback(async (bg = false) => {
         if (modo !== 'catalogo') return;
+        if (!usuarioUsername) { setCatalogo([]); setTotalCatalogo(0); if (!bg) setLoading(false); return; }
         try {
           if (!BACKEND_URL) return;
           if (!bg) setLoading(true);
           const params = new URLSearchParams();
-          for (const key in filters) if (filters[key]) params.append(key, (key.includes('gameplay') ? filters[key]*60 : filters[key]));
+          const chavesCatalogo = ['titulo', 'plataforma', 'genero', 'gameplay_min', 'gameplay_max', 'metacritic_min', 'metacritic_max', 'faltando', 'ordem'];
+          chavesCatalogo.forEach((key) => {
+            if (filters[key]) params.append(key, (key.includes('gameplay') ? filters[key]*60 : filters[key]));
+          });
           const res = await axios.get(`${BACKEND_URL}/jogos?${params.toString()}`);
           setCatalogo(res.data.filteredGames); setTotalCatalogo(res.data.totalGames); setError(null);
         } catch (err) { setError("Falha ao carregar catálogo."); } finally { if (!bg) setLoading(false); }
-      }, [filters, modo]);
+      }, [filters, modo, usuarioUsername]);
 
       useEffect(() => { const h = setTimeout(() => fetchCatalogo(), 500); return () => clearTimeout(h); }, [filters, fetchCatalogo]);
 
@@ -2253,7 +2297,6 @@
       useEffect(() => { fetchPendentes(); }, [fetchPendentes]);
 
       const handleFilterChange = (e) => setFilters(p => ({ ...p, [e.target.name]: e.target.value }));
-      const filtrosVazios = { titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '' };
 
       // Troca de modo sempre reseta os filtros — o dropdown de plataforma lista
       // conjuntos diferentes em cada modo (plataformas reais da posse vs. o
@@ -2296,7 +2339,11 @@
           fetchPendentes(true);
         }
         setNovoJogoParaPosse(false);
-        fetchBiblioteca(true);
+        if (modo === 'catalogo') {
+          fetchCatalogo(true);
+        } else if (modo === 'biblioteca') {
+          fetchBiblioteca(true);
+        }
       };
 
       const handleRemoverPosse = async (item) => {
@@ -2335,7 +2382,12 @@
       // CASCADE, então isso apaga a posse de QUALQUER pessoa que tenha esse
       // jogo, não só a de quem está excluindo. O confirm avisa disso de propósito.
       const handleExcluirJogoCanonico = async (jogo) => {
-        if (window.confirm(`Excluir "${jogo.titulo}" do catálogo? Isso remove esse jogo da biblioteca de qualquer pessoa que o possua, não só a sua.`)) {
+        const posses = Number(jogo.total_posses || 0);
+        const logs = Number(jogo.total_logs || 0);
+        const detalheUso = (posses > 0 || logs > 0)
+          ? ` Atualmente vinculado a ${posses} posse(s) e ${logs} registro(s) de progresso.`
+          : ' Nenhum usuário possui ou registrou progresso neste jogo.';
+        if (window.confirm(`Excluir "${jogo.titulo}" do catálogo?${detalheUso} Isso remove esse jogo da biblioteca e do tracker de todos os usuários.`)) {
           try { await axios.delete(`${BACKEND_URL}/jogos/${jogo.id}`); fetchCatalogo(true); } catch (err) { alert("Erro ao excluir."); }
         }
       };
@@ -2425,16 +2477,22 @@
                     <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
                   </a>
                 </h1>
-                <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
-                  <BuscaUsuariosHeader />
-                </div>
+                {!isAdmin && (
+                  <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
+                    <BuscaUsuariosHeader />
+                  </div>
+                )}
                 <div className="order-2 sm:order-3">
-                  <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />
+                  {isAdmin ? (
+                    <MenuAdmin username={usuarioUsername} onLogout={handleLogout} />
+                  ) : (
+                    <MenuUsuario username={usuarioUsername} onLogout={handleLogout} />
+                  )}
                 </div>
               </div>
               <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
                 <p className="text-zl-muted text-center sm:text-left">
-                  {Object.values(filters).some(v => v !== '') ? (
+                  {Object.keys(filters).some(k => k !== 'ordem' && filters[k] !== '') ? (
                     <span>Exibindo <span className="font-bold text-zl-accent">{cardItems.length}</span> de <span className="font-bold text-zl-accent">{modo === 'biblioteca' ? biblioteca.length : totalItems}</span> itens{modo === 'catalogo' ? ' no catálogo' : modo === 'importacao' ? ' pendentes' : ` (${totalJogosComPosse} na biblioteca${totalSemPosse > 0 ? ` + ${totalSemPosse} sem posse` : ''})`}.</span>
                   ) : (
                     <span>
@@ -2444,11 +2502,40 @@
                   )}
                 </p>
                 <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3">
-                  {modo === 'biblioteca' && isAdmin && <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver catálogo completo</button>}
-                  {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
-                  {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
-                  {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
-                  {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
+                  {isAdmin ? (
+                    <React.Fragment>
+                      {modo === 'catalogo' && (
+                        <button
+                          onClick={() => { setNovoJogoParaPosse(false); setPendenteParaResolverAposCadastro(null); setTituloInicialNovoJogo(''); setEditingGame(null); setIsModalOpen(true); }}
+                          className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0"
+                        >
+                          Adicionar jogo ao catálogo
+                        </button>
+                      )}
+                      {modo === 'catalogo' && apiConfig.steamImportEnabled && (
+                        <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
+                          Importar da Steam
+                        </button>
+                      )}
+                      {modo === 'catalogo' && apiConfig.steamImportEnabled && (
+                        <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
+                          Ver pendentes de importação
+                        </button>
+                      )}
+                      {modo !== 'catalogo' && (
+                        <button onClick={() => irParaModo('catalogo')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
+                          Voltar ao catálogo
+                        </button>
+                      )}
+                    </React.Fragment>
+                  ) : (
+                    <React.Fragment>
+                      {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
+                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
+                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
+                      {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
+                    </React.Fragment>
+                  )}
                 </div>
               </div>
             </header>
@@ -2492,6 +2579,24 @@
                       <input name="metacritic_min" type="number" value={filters.metacritic_min} onChange={handleFilterChange} placeholder="Meta Min" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                       <input name="metacritic_max" type="number" value={filters.metacritic_max} onChange={handleFilterChange} placeholder="Meta Máx" className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                     </div>
+                    {modo === 'catalogo' && (
+                      <select name="faltando" value={filters.faltando} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
+                        <option value="">Curadoria: todos</option>
+                        <option value="incompletos">Dados incompletos</option>
+                        <option value="sem_capa">Sem capa</option>
+                        <option value="sem_generos">Sem gêneros</option>
+                        <option value="sem_hltb">Sem tempo HLTB</option>
+                        <option value="sem_metacritic">Sem Metacritic</option>
+                        <option value="sem_rawg">Sem vínculo RAWG</option>
+                      </select>
+                    )}
+                    {modo === 'catalogo' && (
+                      <select name="ordem" value={filters.ordem} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
+                        <option value="">Ordem: A–Z</option>
+                        <option value="recentes">Mais recentes primeiro</option>
+                        <option value="antigos">Mais antigos primeiro</option>
+                      </select>
+                    )}
                     {modo === 'biblioteca' && (temMidiaFisica || filters.midia) && (
                       <select name="midia" value={filters.midia} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
                         <option value="">Todas as mídias</option>
@@ -2536,7 +2641,7 @@
                         key={item.posse_id ? `posse-${item.posse_id}` : `jogo-${item.id}`}
                         jogo={item}
                         onEdit={(j)=>{setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');setEditingGame(j);setIsModalOpen(true);}}
-                        onEditLog={(j)=>setEditingLogGame(j)}
+                        onEditLog={modo === 'catalogo' ? undefined : (j)=>setEditingLogGame(j)}
                         onOpenComments={(j)=>setCommentsGame(j)}
                         onToggleMidiaFisica={modo === 'biblioteca' ? handleToggleMidiaFisica : undefined}
                         onDelete={handleDeleteCard}
@@ -2573,6 +2678,7 @@
             <ComentariosJogoModal
               jogo={commentsGame}
               plataformas={plataformas}
+              isAdmin={isAdmin}
               onClose={() => setCommentsGame(null)}
               onLogChanged={() => { if (modo === 'catalogo') fetchCatalogo(true); else fetchBiblioteca(true); }}
             />
@@ -2590,6 +2696,7 @@
           {isImportarSteamOpen && (
             <ImportarSteamModal
               plataformaId={(plataformas.find((p) => p.nome === 'Steam') || {}).id}
+              isAdmin={isAdmin}
               onClose={() => setIsImportarSteamOpen(false)}
               onImportado={() => {}}
             />
@@ -2597,6 +2704,7 @@
           {resolvendoPendente && (
             <ResolverImportacaoModal
               pendente={resolvendoPendente}
+              isAdmin={isAdmin}
               onResolvido={() => { setResolvendoPendente(null); fetchPendentes(true); }}
               onCancel={() => setResolvendoPendente(null)}
               onCadastrarNovo={(titulo) => { const tituloFinal = (titulo || '').trim() || resolvendoPendente.titulo; setPendenteParaResolverAposCadastro(resolvendoPendente); setNovoJogoParaPosse(false); setTituloInicialNovoJogo(tituloFinal); setResolvendoPendente(null); setEditingGame(null); setIsModalOpen(true); }}
@@ -3062,6 +3170,26 @@
               </button>
             </div>
           </div>
+        </div>
+      );
+    }
+
+    // Cabeçalho simplificado pra contas dedicadas de curadoria (is_admin = true):
+    // sem links de perfil social nem notificações de vínculos.
+    function MenuAdmin({ username, onLogout }) {
+      return (
+        <div className="flex items-center gap-2.5 flex-shrink-0">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zl-brand/20 text-zl-brand border border-zl-brand/40 text-xs font-bold">
+            <span>Admin</span>
+            {username ? <span className="text-zl-text font-semibold">· {username}</span> : null}
+          </span>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3 py-1.5 bg-zl-surface hover:bg-white/10 text-zl-muted hover:text-zl-text text-xs font-semibold rounded-lg border border-white/15 transition-colors"
+          >
+            Sair
+          </button>
         </div>
       );
     }
@@ -3995,14 +4123,22 @@
     // metadados canônicos, média de notas da comunidade e todos os comentários.
     function JogoPage({ jogoId, meuUsername: meuUsernameInicial }) {
       const [usuarioUsername, setUsuarioUsername] = useState(meuUsernameInicial);
+      const [isAdmin, setIsAdmin] = useState(() => {
+        const token = localStorage.getItem('gameLibToken');
+        const payload = token && decodeJwt(token);
+        return !!(payload && payload.is_admin);
+      });
       const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
       const [jogo, setJogo] = useState(null);
       const [comentarios, setComentarios] = useState([]);
       const [meuLog, setMeuLog] = useState(null);
       const [plataformas, setPlataformas] = useState([]);
+      const [apiConfig, setApiConfig] = useState({});
+      const [allGeneros, setAllGeneros] = useState([]);
       const [loading, setLoading] = useState(true);
       const [error, setError] = useState(null);
       const [editandoMeuLog, setEditandoMeuLog] = useState(false);
+      const [editandoJogoCatalogo, setEditandoJogoCatalogo] = useState(false);
       const [spoilerLiberado, setSpoilerLiberado] = useState(false);
       const [mostrarPopupSpoiler, setMostrarPopupSpoiler] = useState(false);
       const [marcandoConcluido, setMarcandoConcluido] = useState(false);
@@ -4049,20 +4185,42 @@
         setLoading(true);
         setError(null);
         try {
-          const [resCom, resPlat] = await Promise.all([
+          const reqs = [
             axios.get(`${BACKEND_URL}/jogos/${jogoId}/comentarios`),
             axios.get(`${BACKEND_URL}/plataformas`),
-          ]);
+          ];
+          if (isAdmin) {
+            reqs.push(axios.get(`${BACKEND_URL}/config`));
+            reqs.push(axios.get(`${BACKEND_URL}/generos`));
+          }
+          const responses = await Promise.all(reqs);
+          const resCom = responses[0];
+          const resPlat = responses[1];
           setJogo(resCom.data.jogo || null);
           setComentarios(resCom.data.comentarios || []);
           setMeuLog(resCom.data.meu_log || null);
           setPlataformas(resPlat.data || []);
+          if (isAdmin && responses[2] && responses[3]) {
+            setApiConfig(responses[2].data || {});
+            setAllGeneros(responses[3].data || []);
+          }
         } catch (err) {
           setError((err.response && err.response.status === 404) ? 'Jogo não encontrado.' : 'Erro ao carregar os detalhes do jogo.');
         } finally {
           setLoading(false);
         }
-      }, [jogoId, usuarioUsername]);
+      }, [jogoId, usuarioUsername, isAdmin]);
+
+      const handleSalvarJogoCatalogo = async (gameData) => {
+        const data = Object.assign({}, gameData, {
+          gameplay_minutos: gameData.gameplay_horas ? parseInt(gameData.gameplay_horas, 10) * 60 : null,
+          metacritic: gameData.metacritic ? parseInt(gameData.metacritic, 10) : null,
+        });
+        delete data.gameplay_horas;
+        await axios.put(`${BACKEND_URL}/jogos/${jogo.id}`, data);
+        setEditandoJogoCatalogo(false);
+        carregarDados();
+      };
 
       useEffect(() => { carregarDados(); }, [carregarDados]);
 
@@ -4084,6 +4242,8 @@
             {isAuthModalOpen && (
               <AuthModal
                 onSuccess={() => {
+                  const payload = decodeJwt(localStorage.getItem('gameLibToken'));
+                  setIsAdmin(!!(payload && payload.is_admin));
                   setUsuarioUsername(localStorage.getItem('gameLibUsername'));
                   setIsAuthModalOpen(false);
                 }}
@@ -4109,7 +4269,7 @@
 
       const anoLancamento = jogo.lancamento ? new Date(jogo.lancamento).getFullYear() : null;
       const temMeuComentario = !!(meuLog && meuLog.comentarios);
-      const comentariosOcultosPorSpoiler = !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios);
+      const comentariosOcultosPorSpoiler = !isAdmin && !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios);
 
       return (
         <div className="container mx-auto max-w-4xl p-4 sm:p-6 lg:p-8 pb-[300px]">
@@ -4119,18 +4279,24 @@
                 <ZeraLoggLogo iconHeight={28} sizeClass="text-2xl sm:text-3xl" />
               </a>
             </h1>
-            <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
-              <BuscaUsuariosHeader />
-            </div>
+            {!isAdmin && (
+              <div className="order-3 sm:order-2 w-full sm:w-64 md:w-72">
+                <BuscaUsuariosHeader />
+              </div>
+            )}
             <div className="order-2 sm:order-3">
-              <MenuUsuario username={usuarioUsername} onLogout={handleLogoutJogo} />
+              {isAdmin ? (
+                <MenuAdmin username={usuarioUsername} onLogout={handleLogoutJogo} />
+              ) : (
+                <MenuUsuario username={usuarioUsername} onLogout={handleLogoutJogo} />
+              )}
             </div>
           </header>
 
           <div className="mb-6">
             <a href="/" className="text-sm text-zl-muted hover:text-zl-text inline-flex items-center gap-1 transition-colors">
               <span>←</span>
-              <span>Voltar pra minha biblioteca</span>
+              <span>{isAdmin ? 'Voltar ao catálogo' : 'Voltar pra minha biblioteca'}</span>
             </a>
           </div>
 
@@ -4183,13 +4349,23 @@
                 </div>
 
                 <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditandoMeuLog(true)}
-                    className="px-4 py-2.5 bg-zl-accent hover:bg-zl-accent-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
-                  >
-                    {temMeuComentario ? 'Editar meu progresso e comentário' : 'Escrever comentário / Registrar progresso'}
-                  </button>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditandoJogoCatalogo(true)}
+                      className="px-4 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
+                    >
+                      Editar jogo no catálogo
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditandoMeuLog(true)}
+                      className="px-4 py-2.5 bg-zl-accent hover:bg-zl-accent-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
+                    >
+                      {temMeuComentario ? 'Editar meu progresso e comentário' : 'Escrever comentário / Registrar progresso'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -4243,6 +4419,16 @@
               onCancelar={() => setMostrarPopupSpoiler(false)}
               salvando={marcandoConcluido}
               erro={erroSpoiler}
+            />
+          )}
+
+          {editandoJogoCatalogo && (
+            <GameFormModal
+              jogo={jogo}
+              onSave={handleSalvarJogoCatalogo}
+              onCancel={() => setEditandoJogoCatalogo(false)}
+              apiConfig={apiConfig}
+              allGeneros={allGeneros}
             />
           )}
 
