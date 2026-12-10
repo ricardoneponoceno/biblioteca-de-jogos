@@ -853,10 +853,42 @@
       );
     }
 
-    function GameFormModal({ jogo, onSave, onCancel, apiConfig, allGeneros, tituloInicial, plataformaInicial }) {
+    function GameFormModal({ jogo, onSave, onCancel, apiConfig, allGeneros, tituloInicial, plataformaInicial, capaInicial, identificadorExternoInicial }) {
       const emptyForm = { titulo: '', plataforma: '', lancamento: '', gameplay_horas: '', metacritic: '', capa: '', generos: [], rawg_id: null, hltb_id: null };
       const [formData, setFormData] = useState(emptyForm);
       const titleInputRef = useRef(null);
+
+      // Origens de capa disponíveis no seletor visual (Steam / Atual / RAWG / HLTB).
+      // Em cadastro vindo de "Pendentes de Importação", pré-preenche com a capa da
+      // Steam e faz fallback automático para header.jpg caso a arte vertical dê 404.
+      const capaInicialLimpa = (capaInicial || '').trim();
+      const capaSteamHeaderFallback = !jogo
+        ? obterSteamHeaderFallbackUrl({
+            capa: capaInicialLimpa,
+            identificador_externo: identificadorExternoInicial,
+            plataforma_nome: plataformaInicial,
+          })
+        : null;
+      const capaSteamInicial = !jogo ? (capaInicialLimpa || capaSteamHeaderFallback || '') : '';
+
+      const criarCapaOpcoesIniciais = () => {
+        if (jogo) {
+          const capaAtual = (jogo.capa || '').trim();
+          return capaAtual ? { atual: { label: 'Atual', url: capaAtual, status: 'ok' } } : {};
+        }
+        if (capaSteamInicial) {
+          return {
+            steam: {
+              label: 'Steam',
+              url: capaSteamInicial,
+              status: 'ok',
+              etapaFallback: capaInicialLimpa ? 'inicial' : 'header',
+            },
+          };
+        }
+        return {};
+      };
+      const [capaOpcoes, setCapaOpcoes] = useState(criarCapaOpcoesIniciais);
 
       // Painel de busca por fonte (RAWG/HLTB), uma de cada vez
       const [source, setSource] = useState('rawg');
@@ -877,9 +909,14 @@
           const generoIds = allGeneros.filter(g => jogo.generos && jogo.generos.includes(g.name)).map(g => g.id);
           setFormData(Object.assign({}, emptyForm, jogo, { lancamento: lancamentoFormatado, gameplay_horas: gameplayEmHoras, generos: generoIds }));
         } else {
-          setFormData(Object.assign({}, emptyForm, { titulo: (tituloInicial || '').trim(), plataforma: plataformaInicial || '' }));
+          setFormData(Object.assign({}, emptyForm, { titulo: (tituloInicial || '').trim(), plataforma: plataformaInicial || '', capa: capaSteamInicial }));
         }
-      }, [jogo, allGeneros, tituloInicial, plataformaInicial]);
+      }, [jogo, allGeneros, tituloInicial, plataformaInicial, capaSteamInicial]);
+
+      useEffect(() => {
+        setCapaOpcoes(criarCapaOpcoesIniciais());
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [jogo, capaInicialLimpa, capaSteamInicial]);
 
       useEffect(() => { setTimeout(() => { if (titleInputRef.current) titleInputRef.current.focus(); }, 100); }, []);
 
@@ -957,21 +994,76 @@
         setSearching(false);
       };
 
+      const handleCoverOptionError = (sourceKey, failedUrl) => {
+        if (sourceKey === 'steam') {
+          const atual = capaOpcoes.steam;
+          if (!atual || atual.url !== failedUrl || atual.status === 'indisponivel') return;
+          if (atual.etapaFallback === 'inicial' && capaSteamHeaderFallback && capaSteamHeaderFallback !== failedUrl) {
+            setCapaOpcoes((prev) => {
+              if (!prev.steam || prev.steam.url !== failedUrl) return prev;
+              return Object.assign({}, prev, {
+                steam: Object.assign({}, prev.steam, {
+                  url: capaSteamHeaderFallback,
+                  etapaFallback: 'header',
+                  status: 'ok',
+                }),
+              });
+            });
+            setFormData((p) => ((p.capa || '').trim() === failedUrl ? Object.assign({}, p, { capa: capaSteamHeaderFallback }) : p));
+          } else {
+            setCapaOpcoes((prev) => {
+              if (!prev.steam || prev.steam.url !== failedUrl) return prev;
+              return Object.assign({}, prev, {
+                steam: Object.assign({}, prev.steam, { status: 'indisponivel' }),
+              });
+            });
+            setFormData((p) => ((p.capa || '').trim() === failedUrl ? Object.assign({}, p, { capa: '' }) : p));
+          }
+          return;
+        }
+
+        setCapaOpcoes((prev) => {
+          const atual = prev[sourceKey];
+          if (!atual || atual.url !== failedUrl || atual.status === 'indisponivel') return prev;
+          return Object.assign({}, prev, {
+            [sourceKey]: Object.assign({}, atual, { status: 'indisponivel' }),
+          });
+        });
+      };
+
       const selectCandidate = (c) => {
         setSelected(c);
-        if (source === 'rawg') setFields({ titulo: true, lancamento: true, metacritic: true, capa: true, generos: true });
-        else setFields({ titulo: true, gameplay_horas: true, capa: true });
+        const jaTemCapa = Boolean((formData.capa || '').trim());
+        if (source === 'rawg') setFields({ titulo: true, lancamento: true, metacritic: true, capa: !jaTemCapa, generos: true });
+        else setFields({ titulo: true, gameplay_horas: true, capa: !jaTemCapa });
       };
       const toggleField = (f) => setFields(p => Object.assign({}, p, { [f]: !p[f] }));
 
       const importSelected = () => {
         if (!selected) return;
+        const imagemFonte = (selected.image_url || '').trim();
+        if (imagemFonte) {
+          setCapaOpcoes((prev) => Object.assign({}, prev, {
+            [source]: {
+              label: source === 'rawg' ? 'RAWG' : 'HLTB',
+              url: imagemFonte,
+              status: 'ok',
+            },
+          }));
+        } else {
+          setCapaOpcoes((prev) => {
+            if (!prev[source]) return prev;
+            const copia = Object.assign({}, prev);
+            delete copia[source];
+            return copia;
+          });
+        }
         setFormData(p => {
           const next = Object.assign({}, p);
           if (source === 'rawg') next.rawg_id = selected.rawg_id;
           else next.hltb_id = selected.hltb_id;
           if (fields.titulo && selected.name) next.titulo = selected.name;
-          if (fields.capa && selected.image_url) next.capa = selected.image_url;
+          if (fields.capa && imagemFonte) next.capa = imagemFonte;
           if (source === 'rawg') {
             if (fields.lancamento && selected.released) next.lancamento = selected.released;
             if (fields.metacritic && (selected.metacritic || selected.metacritic === 0)) next.metacritic = selected.metacritic;
@@ -989,15 +1081,27 @@
         resetSearch(); setLink('');
       };
 
+      const capaAtualTrim = (formData.capa || '').trim();
+      const capaImportHint = (selected && selected.image_url)
+        ? (fields.capa ? (capaAtualTrim ? 'substituir capa' : 'imagem') : 'disponível no seletor')
+        : null;
       const importFields = source === 'rawg'
         ? [ { key: 'titulo', label: 'Título', val: selected && selected.name },
             { key: 'lancamento', label: 'Lançamento', val: selected && selected.released },
             { key: 'metacritic', label: 'Metacritic', val: selected && selected.metacritic },
-            { key: 'capa', label: 'Capa', val: selected && selected.image_url ? 'imagem' : null },
+            { key: 'capa', label: 'Capa', val: capaImportHint },
             { key: 'generos', label: 'Gêneros', val: selected && Array.isArray(selected.genres) && selected.genres.length > 0 ? selected.genres.join(', ') : null } ]
         : [ { key: 'titulo', label: 'Título', val: selected && selected.name },
             { key: 'gameplay_horas', label: 'Gameplay (h)', val: selected ? hltbHoras(selected.times) : '' },
-            { key: 'capa', label: 'Capa', val: selected && selected.image_url ? 'imagem' : null } ];
+            { key: 'capa', label: 'Capa', val: capaImportHint } ];
+      const listaOpcoesCapa = ['steam', 'atual', 'rawg', 'hltb']
+        .filter((k) => Boolean(capaOpcoes[k]))
+        .map((k) => Object.assign({ key: k }, capaOpcoes[k]));
+      const mostrarSeletorCapas = listaOpcoesCapa.length >= 2
+        || Boolean(capaOpcoes.steam)
+        || Boolean(capaOpcoes.rawg)
+        || Boolean(capaOpcoes.hltb);
+      const opcoesCapaDisponiveis = listaOpcoesCapa.filter((o) => o.status !== 'indisponivel').length;
       const otherLinked = source === 'rawg' ? formData.hltb_id : formData.rawg_id;
       const otherLabel = source === 'rawg' ? 'HLTB' : 'RAWG';
       const badge = (label, id, fieldKey) => (
@@ -1060,8 +1164,85 @@
                   <label className="block text-sm font-semibold text-zl-muted">URL da Capa</label>
                   <div className="flex gap-4">
                     <input name="capa" value={formData.capa} onChange={handleChange} className="flex-grow p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text" />
-                    {formData.capa && <div className="w-12 h-16 bg-black rounded overflow-hidden flex-shrink-0 border border-white/15"><img src={formData.capa} className="w-full h-full object-cover" onError={(e)=>e.target.style.display='none'} /></div>}
+                    {capaAtualTrim && (
+                      <div className="w-12 h-16 bg-black rounded overflow-hidden flex-shrink-0 border border-white/15">
+                        <img key={capaAtualTrim} src={capaAtualTrim} alt="Preview da capa" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
+                      </div>
+                    )}
                   </div>
+                  {mostrarSeletorCapas && (
+                    <div className="pt-1.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-zl-muted">
+                        <span>
+                          Capas disponíveis{opcoesCapaDisponiveis > 0 ? ` (${opcoesCapaDisponiveis})` : ''}:
+                        </span>
+                        {capaOpcoes.steam && !capaOpcoes.rawg && !capaOpcoes.hltb && (
+                          <span className="text-[11px] text-zl-muted/80">Importe da RAWG ou HLTB ao lado para comparar</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2.5">
+                        {listaOpcoesCapa.map((op) => {
+                          const indisponivel = op.status === 'indisponivel';
+                          const ativa = !indisponivel && capaAtualTrim !== '' && capaAtualTrim === op.url;
+                          const ehHorizontal = op.key === 'steam' && !indisponivel && ehCapaHorizontalSteam(op.url);
+                          const rotuloOrigem = op.key === 'atual'
+                            ? 'capa atual'
+                            : (op.key === 'hltb' ? 'capa do HLTB' : `capa da ${op.label}`);
+                          return (
+                            <button
+                              key={op.key}
+                              type="button"
+                              disabled={indisponivel}
+                              onClick={() => setFormData((p) => Object.assign({}, p, { capa: op.url }))}
+                              title={
+                                indisponivel
+                                  ? `${rotuloOrigem.charAt(0).toUpperCase() + rotuloOrigem.slice(1)} indisponível`
+                                  : ehHorizontal
+                                    ? `Usar ${rotuloOrigem} (banner horizontal; sofrerá corte lateral no card 3:4)`
+                                    : `Usar ${rotuloOrigem}`
+                              }
+                              aria-pressed={ativa}
+                              className={`w-20 sm:w-24 rounded-lg overflow-hidden border text-left transition-all flex flex-col bg-zl-bg focus:outline-none ${
+                                indisponivel
+                                  ? 'border-white/10 opacity-50 cursor-not-allowed'
+                                  : ativa
+                                    ? 'border-zl-brand ring-2 ring-zl-brand/50 shadow-md'
+                                    : 'border-white/15 hover:border-white/40 opacity-85 hover:opacity-100 cursor-pointer'
+                              }`}
+                            >
+                              <div className="relative w-full aspect-[3/4] bg-black/50 overflow-hidden flex items-center justify-center">
+                                {indisponivel ? (
+                                  <span className="text-[10px] text-zl-muted text-center px-1.5 leading-tight">Indisponível</span>
+                                ) : (
+                                  <img
+                                    key={op.url}
+                                    src={op.url}
+                                    alt={`Capa ${op.label}`}
+                                    onError={() => handleCoverOptionError(op.key, op.url)}
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                                {ativa && (
+                                  <span className="absolute top-0 right-0 bg-zl-brand text-white text-[10px] font-bold px-1.5 py-0.5 rounded-bl-md shadow">
+                                    ✓
+                                  </span>
+                                )}
+                                {ehHorizontal && (
+                                  <span className="absolute bottom-1 left-1 bg-zl-bg/85 text-zl-muted text-[9px] font-medium px-1 py-0.5 rounded border border-white/10">
+                                    Horizontal
+                                  </span>
+                                )}
+                              </div>
+                              <div className="px-1.5 py-1 text-[11px] font-semibold flex items-center justify-between gap-1 bg-zl-surface/90">
+                                <span className={`truncate ${ativa ? 'text-zl-text' : 'text-zl-muted'}`}>{op.label}</span>
+                                {ativa && <span className="text-[9px] text-zl-brand font-bold flex-shrink-0">Ativa</span>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <label className="block text-sm font-semibold text-zl-muted">Gêneros</label>
@@ -2660,6 +2841,8 @@
               jogo={editingGame}
               tituloInicial={tituloInicialNovoJogo || (pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.titulo : undefined)}
               plataformaInicial={pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.plataforma_nome : undefined}
+              capaInicial={pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.capa : undefined}
+              identificadorExternoInicial={pendenteParaResolverAposCadastro ? pendenteParaResolverAposCadastro.identificador_externo : undefined}
               onSave={handleSaveGame}
               onCancel={()=>{setIsModalOpen(false);setEditingGame(null);setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');}}
               apiConfig={apiConfig}
