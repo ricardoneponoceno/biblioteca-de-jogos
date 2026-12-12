@@ -896,6 +896,8 @@
       const [results, setResults] = useState([]);
       const [searching, setSearching] = useState(false);
       const [searchMsg, setSearchMsg] = useState('');
+      const [searchNotice, setSearchNotice] = useState('');
+      const searchReqIdRef = useRef(0);
       const [selected, setSelected] = useState(null);
       const [fields, setFields] = useState({});
       const [link, setLink] = useState('');
@@ -952,8 +954,8 @@
       };
 
       const baseUrl = source === 'rawg' ? apiConfig.rawgApiUrl : apiConfig.hltbApiUrl;
-      const resetSearch = () => { setResults([]); setSelected(null); setSearchMsg(''); };
-      const switchSource = (s) => { setSource(s); resetSearch(); };
+      const resetSearch = () => { searchReqIdRef.current += 1; setResults([]); setSelected(null); setSearchMsg(''); setSearchNotice(''); };
+      const switchSource = (s) => { setSource(s); setSearching(false); resetSearch(); };
 
       const parseRef = (raw) => {
         const s = (raw || '').trim();
@@ -973,25 +975,44 @@
       const runSearch = async (queryOverride) => {
         const q = (queryOverride !== undefined ? queryOverride : query).trim();
         if (!q || !baseUrl) return;
+        const fonteAtual = source;
         setSearching(true); resetSearch();
+        const reqId = searchReqIdRef.current;
         try {
-          const res = await axios.get(`${baseUrl}/search/${encodeURIComponent(q)}`);
+          const res = fonteAtual === 'hltb'
+            ? await axios.get(`${baseUrl}/search`, { params: { q } })
+            : await axios.get(`${baseUrl}/search/${encodeURIComponent(q)}`);
+          if (reqId !== searchReqIdRef.current) return;
           const list = (res.data && res.data.results) || [];
           setResults(list);
+          if (fonteAtual === 'hltb' && res.data && res.data.fallback_used && res.data.query_used && list.length > 0) {
+            setSearchNotice(`Sem resultado exato — exibindo busca por: "${res.data.query_used}"`);
+          }
           if (list.length === 0) setSearchMsg('Nenhum resultado encontrado nessa fonte.');
-        } catch (e) { setSearchMsg('Erro ao buscar. Tente de novo.'); }
-        setSearching(false);
+        } catch (e) {
+          if (reqId !== searchReqIdRef.current) return;
+          const apiErr = e && e.response && e.response.data && e.response.data.error;
+          setSearchMsg(apiErr || 'Erro ao buscar. Tente de novo.');
+        }
+        if (reqId === searchReqIdRef.current) setSearching(false);
       };
 
       const runByLink = async () => {
         const ref = parseRef(link);
         if (!ref || !baseUrl) return;
         setSearching(true); resetSearch();
+        const reqId = searchReqIdRef.current;
         try {
           const res = await axios.get(`${baseUrl}/game/${encodeURIComponent(ref)}`);
+          if (reqId !== searchReqIdRef.current) return;
           if (res.data) selectCandidate(res.data);
-        } catch (e) { setSearchMsg('Não encontrei esse link/id nessa fonte.'); }
-        setSearching(false);
+        } catch (e) {
+          if (reqId !== searchReqIdRef.current) return;
+          const status = e && e.response && e.response.status;
+          const apiErr = e && e.response && e.response.data && e.response.data.error;
+          setSearchMsg((status && status !== 404 && apiErr) ? apiErr : 'Não encontrei esse link/id nessa fonte.');
+        }
+        if (reqId === searchReqIdRef.current) setSearching(false);
       };
 
       const handleCoverOptionError = (sourceKey, failedUrl) => {
@@ -1280,6 +1301,11 @@
 
                 {searching && <div className="text-zl-accent text-sm animate-pulse">Buscando...</div>}
                 {searchMsg && <div className="text-sm text-zl-muted">{searchMsg}</div>}
+                {searchNotice && !selected && (
+                  <div className="text-xs bg-zl-surface border border-white/10 rounded-lg px-3 py-2 text-zl-muted">
+                    {searchNotice}
+                  </div>
+                )}
 
                 {selected ? (
                   <div className="bg-zl-surface border border-zl-brand/40 rounded-lg p-3 space-y-3">

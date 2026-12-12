@@ -1,5 +1,5 @@
 Flask
-howlongtobeatpy
+howlongtobeatpy>=1.0.25
 Flask-CORS
 gunicorn
 requests
