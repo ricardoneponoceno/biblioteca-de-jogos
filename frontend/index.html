@@ -146,6 +146,116 @@
 
     const getStatusInfo = (status) => STATUS_LOG_OPCOES.find((s) => s.value === status) || null;
 
+    // Normalização tolerante (Níveis 1+2) para busca client-side na Biblioteca,
+    // Perfil e Pendentes de Importação (alinhada ao backend/busca-titulo.js).
+    const BUSCA_TRADEMARK_RE = /[\u2122\u00ae\u00a9\u2120\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]/g;
+    const BUSCA_APOSTROFOS_RE = /['\u2019\u2018\u02bc\u00b4`"\u201c\u201d\u00ab\u00bb]/g;
+    const BUSCA_PARENTESES_RE = /\([^)]*\)|\[[^\]]*\]/g;
+    const BUSCA_SUFIXO_EDICAO_RE = new RegExp(
+      '(?:\\s+|^)(?:' +
+        'game\\s+of\\s+the\\s+year(?:\\s+edition)?|' +
+        'goty(?:\\s+edition)?|' +
+        '(?:digital\\s+)?(?:deluxe|ultimate|definitive|complete|enhanced|gold|platinum|' +
+        'special|anniversary|legendary|standard|premium|extended|expanded|steam|pc|' +
+        'classic|collectors?|royal|imperial|remastered|hd|legacy|original|launch|' +
+        'day\\s+one|limited|digital)\\s+edition|' +
+        'directors?\\s+cut|' +
+        'final\\s+cut|' +
+        'hd\\s+remaster(?:ed)?|' +
+        'remastered|remaster|' +
+        'hd|' +
+        're\\s*release|' +
+        'classic' +
+      ')$',
+      'i'
+    );
+    const BUSCA_MAPA_ROMANOS = {
+      ii: '2', iii: '3', iv: '4', vi: '6', vii: '7', viii: '8', ix: '9',
+      xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15', xvi: '16',
+      xvii: '17', xviii: '18', xix: '19', xx: '20',
+    };
+    const BUSCA_MAPA_ROMANOS_POS = { v: '5', x: '10' };
+
+    function normalizarTituloBasico(texto) {
+      if (typeof texto !== 'string' || !texto) return '';
+      let s = texto
+        .replace(BUSCA_TRADEMARK_RE, '')
+        .replace(/[\u00f8\u00d8]/g, 'o')
+        .replace(/[\u0142\u0141]/g, 'l')
+        .replace(/[\u0111\u0110]/g, 'd')
+        .replace(/\u00df/g, 'ss')
+        .replace(/[\u00e6\u00c6]/g, 'ae')
+        .replace(/[\u0153\u0152]/g, 'oe')
+        .replace(/\u00d7/g, 'x');
+      if (typeof s.normalize === 'function') {
+        s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+      }
+      s = s.toLowerCase();
+      s = s.replace(BUSCA_APOSTROFOS_RE, '');
+      s = s.replace(/[^a-z0-9\s]+/g, ' ');
+      return s.replace(/\s+/g, ' ').trim();
+    }
+
+    function normalizarTituloCanonico(texto) {
+      if (typeof texto !== 'string' || !texto) return '';
+      let s = normalizarTituloBasico(texto.replace(BUSCA_PARENTESES_RE, ' '));
+      if (!s) s = normalizarTituloBasico(texto);
+      while (s) {
+        const semSufixo = s.replace(BUSCA_SUFIXO_EDICAO_RE, '').trim();
+        if (!semSufixo || semSufixo === s) break;
+        s = semSufixo;
+      }
+      const tokens = s.split(' ').filter(Boolean);
+      if (tokens.length === 0) return '';
+      const semConectivo = tokens.filter((tok, idx) => !(tok === 'and' && idx > 0 && idx < tokens.length - 1 && tokens.length >= 3));
+      const base = semConectivo.length > 0 ? semConectivo : tokens;
+      return base.map((tok, idx) => {
+        if (Object.prototype.hasOwnProperty.call(BUSCA_MAPA_ROMANOS, tok)) return BUSCA_MAPA_ROMANOS[tok];
+        if (idx > 0 && base.length >= 2 && Object.prototype.hasOwnProperty.call(BUSCA_MAPA_ROMANOS_POS, tok)) return BUSCA_MAPA_ROMANOS_POS[tok];
+        return tok;
+      }).join(' ');
+    }
+
+    function tokenCasaBuscaDireta(qTok, tTokens) {
+      if (!qTok) return false;
+      if (/^\d+$/.test(qTok) || qTok.length <= 2) return tTokens.indexOf(qTok) !== -1;
+      for (let i = 0; i < tTokens.length; i++) {
+        if (tTokens[i] === qTok || tTokens[i].indexOf(qTok) === 0) return true;
+      }
+      return false;
+    }
+
+    function tituloCorrespondeBusca(titulo, termo) {
+      const qRaw = (termo || '').trim().toLowerCase();
+      if (!qRaw) return true;
+      const tRaw = (titulo || '').trim().toLowerCase();
+      if (tRaw.indexOf(qRaw) !== -1) return true;
+
+      const qN1 = normalizarTituloBasico(termo);
+      const qN2 = normalizarTituloCanonico(termo);
+      if (!qN1 && !qN2) return false;
+
+      const tN1 = normalizarTituloBasico(titulo);
+      const tN2 = normalizarTituloCanonico(titulo);
+      if ((qN1 && tN1.indexOf(qN1) !== -1) || (qN2 && tN2.indexOf(qN2) !== -1)) return true;
+
+      const qTokens = qN2 ? qN2.split(' ').filter(Boolean) : [];
+      const tTokens = tN2 ? tN2.split(' ').filter(Boolean) : [];
+      if (qTokens.length > 0 && tTokens.length > 0) {
+        const qUnicos = Array.from(new Set(qTokens));
+        if (qUnicos.every((tok) => tokenCasaBuscaDireta(tok, tTokens))) return true;
+        if (qTokens.length >= 2 && qTokens[0] === 'the') {
+          const semThe = Array.from(new Set(qTokens.slice(1)));
+          if (semThe.every((tok) => tokenCasaBuscaDireta(tok, tTokens))) return true;
+        }
+      }
+
+      const qCompact = qN2.replace(/\s+/g, '');
+      const tCompact = tN2.replace(/\s+/g, '');
+      if (qCompact.length >= 4 && tCompact.indexOf(qCompact) !== -1) return true;
+      return false;
+    }
+
     // Issue #44: Mapeamento de formato físico e ícone SVG específico por plataforma
     // (discos ópticos / UMD / Mini-Disc e cartuchos específicos de cada console).
     const getMidiaInfoPlataforma = (plataformaNome) => {
@@ -1431,29 +1541,63 @@
     // pelo fluxo de adicionar posse quanto pela resolução de importações
     // pendentes (Fase 4f da #4). Self-contained: gerencia sua própria busca,
     // só avisa o pai via onSelect quando um candidato é escolhido.
-    function BuscaJogoExistente({ onSelect, queryInicial, onQueryChange }) {
+    function BuscaJogoExistente({ onSelect, queryInicial, onQueryChange, plataformaIdVinculo, identificadorExternoVinculo }) {
       const [query, setQuery] = useState(queryInicial || '');
       const [results, setResults] = useState([]);
       const [searching, setSearching] = useState(false);
       const [searched, setSearched] = useState(false);
+      const [fallbackAproximado, setFallbackAproximado] = useState(false);
+      const reqIdRef = useRef(0);
+      const primeiraBuscaRef = useRef(Boolean((queryInicial || '').trim()));
 
       useEffect(() => {
         const q = query.trim();
-        if (!q) { setResults([]); setSearched(false); return; }
+        const inicialTrim = (queryInicial || '').trim();
+        const usarVinculoExterno = Boolean(plataformaIdVinculo && identificadorExternoVinculo && q && q === inicialTrim);
+
+        if (!q) {
+          reqIdRef.current += 1;
+          setResults([]);
+          setSearched(false);
+          setSearching(false);
+          setFallbackAproximado(false);
+          return;
+        }
+
+        const delayMs = primeiraBuscaRef.current ? 0 : 300;
+        primeiraBuscaRef.current = false;
         setSearching(true);
         const h = setTimeout(async () => {
+          const reqId = ++reqIdRef.current;
           try {
-            const res = await axios.get(`${BACKEND_URL}/jogos?titulo=${encodeURIComponent(q)}`);
-            setResults((res.data && res.data.filteredGames) || []);
+            const params = {
+              titulo: q,
+              aproximado: '1',
+              limit: '20',
+            };
+            if (usarVinculoExterno) {
+              params.plataforma_id = plataformaIdVinculo;
+              params.identificador_externo = identificadorExternoVinculo;
+            }
+            const res = await axios.get(`${BACKEND_URL}/jogos`, { params });
+            if (reqId !== reqIdRef.current) return;
+            const lista = (res.data && res.data.filteredGames) || [];
+            const meta = res.data && res.data.buscaMeta;
+            setResults(lista);
+            setFallbackAproximado(Boolean(meta && meta.fallback_aproximado && lista.length > 0));
           } catch (err) {
+            if (reqId !== reqIdRef.current) return;
             setResults([]);
+            setFallbackAproximado(false);
           } finally {
-            setSearching(false);
-            setSearched(true);
+            if (reqId === reqIdRef.current) {
+              setSearching(false);
+              setSearched(true);
+            }
           }
-        }, 400);
+        }, delayMs);
         return () => clearTimeout(h);
-      }, [query]);
+      }, [query, queryInicial, plataformaIdVinculo, identificadorExternoVinculo]);
 
       return (
         <React.Fragment>
@@ -1472,21 +1616,41 @@
           {!searching && searched && results.length === 0 && (
             <div className="text-sm text-zl-muted">Nenhum jogo encontrado no catálogo.</div>
           )}
+          {!searching && fallbackAproximado && results.length > 0 && (
+            <div className="text-xs bg-zl-bg/80 border border-amber-400/25 rounded-lg px-3 py-2 text-amber-200/90">
+              Sem correspondência exata — exibindo títulos parecidos.
+            </div>
+          )}
           <div className="space-y-2">
-            {results.map((j) => (
-              <button
-                type="button"
-                key={j.id}
-                onClick={() => onSelect(j)}
-                className="w-full flex gap-3 items-center text-left bg-zl-bg hover:bg-white/10 border border-white/10 rounded-lg p-2 transition-colors"
-              >
-                <img src={j.capa} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
-                <div className="min-w-0">
-                  <div className="text-sm text-zl-text truncate">{j.titulo}</div>
-                  <div className="text-xs text-zl-muted">{j.lancamento ? new Date(j.lancamento).getFullYear() : 'sem data'}</div>
-                </div>
-              </button>
-            ))}
+            {results.map((j) => {
+              const anoExibido = j.lancamento ? String(j.lancamento).slice(0, 4) : 'sem data';
+              const ehVinculo = Boolean(j.vinculo_steam_conhecido);
+              return (
+                <button
+                  type="button"
+                  key={j.id}
+                  onClick={() => onSelect(j)}
+                  className={`w-full flex gap-3 items-center text-left rounded-lg p-2 transition-colors border ${
+                    ehVinculo
+                      ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/45'
+                      : 'bg-zl-bg hover:bg-white/10 border-white/10'
+                  }`}
+                >
+                  <img src={j.capa} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm text-zl-text truncate">{j.titulo}</span>
+                      {ehVinculo && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 flex-shrink-0">
+                          Vínculo Steam conhecido
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-zl-muted">{anoExibido}</div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </React.Fragment>
       );
@@ -2348,7 +2512,13 @@
                 <div className="text-zl-accent text-sm animate-pulse">Resolvendo...</div>
               ) : (
                 <React.Fragment>
-                  <BuscaJogoExistente queryInicial={pendente.titulo} onQueryChange={setTermoBusca} onSelect={(j) => resolver(j.id)} />
+                  <BuscaJogoExistente
+                    queryInicial={pendente.titulo}
+                    plataformaIdVinculo={pendente.plataforma_id}
+                    identificadorExternoVinculo={pendente.identificador_externo}
+                    onQueryChange={setTermoBusca}
+                    onSelect={(j) => resolver(j.id)}
+                  />
                   <button type="button" onClick={() => onCadastrarNovo(termoBusca.trim() || pendente.titulo)} className="w-full text-sm text-zl-brand hover:underline pt-2">
                     Não encontrei, cadastrar jogo novo
                   </button>
@@ -2617,7 +2787,7 @@
       // Modo catálogo já vem pronto de GET /jogos (mesmo shape de antes da 2d,
       // já tem .id/.plataforma/.generos — filtro é server-side, sem reprocessar aqui).
       const itemsBiblioteca = biblioteca
-        .filter(item => !filters.titulo || item.titulo.toLowerCase().includes(filters.titulo.toLowerCase()))
+        .filter(item => tituloCorrespondeBusca(item.titulo, filters.titulo))
         // Casa se QUALQUER dono tiver a plataforma, não só o card (#20). Se eu
         // tenho o jogo na Steam e a familiar na GOG, virou um card só (o meu);
         // filtrar por GOG e não achar esconderia justamente a informação que a
@@ -2651,7 +2821,7 @@
 
       // Pendentes só filtram por título (client-side) — não têm gênero/gameplay/
       // metacritic ainda (só se sabe isso depois de resolvido).
-      const itemsPendentes = pendentes.filter(item => !filters.titulo || item.titulo.toLowerCase().includes(filters.titulo.toLowerCase()));
+      const itemsPendentes = pendentes.filter(item => tituloCorrespondeBusca(item.titulo, filters.titulo));
 
       const cardItems = modo === 'catalogo' ? catalogo : modo === 'importacao' ? itemsPendentes : itemsBiblioteca;
       // Issue #5: o contador de jogos da biblioteca exclui os jogos registrados
@@ -4109,7 +4279,7 @@
       // Mesmo shape que a index espera do GameCard: precisa de "id" (usa
       // jogo_id, já que não há posse_id aqui — não revelar origem é o ponto).
       const itens = biblioteca
-        .filter((j) => !filters.titulo || j.titulo.toLowerCase().includes(filters.titulo.toLowerCase()))
+        .filter((j) => tituloCorrespondeBusca(j.titulo, filters.titulo))
         .filter((j) => !filters.plataforma || j.plataforma_nome === filters.plataforma)
         .filter((j) => !filters.genero || (j.generos && j.generos.includes(filters.genero)))
         .filter((j) => {

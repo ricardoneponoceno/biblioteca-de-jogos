@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('./db');
 const { resolverCapasSteamEmLote, steamLibraryCoverFallbackUrl } = require('./steam-covers');
+const { buscarTitulosNoCatalogo } = require('./busca-titulo');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 // Falha cedo, no boot, em vez de subir "saudável" e só quebrar na primeira
@@ -174,8 +175,51 @@ app.get('/generos', async (req, res) => {
   }
 });
 
+function extrairUsuarioOpcional(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length);
+  try {
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    return { id: payload.usuario_id, is_admin: payload.is_admin };
+  } catch (err) {
+    return null;
+  }
+}
+
 app.get('/jogos', async (req, res) => {
-    const { titulo, plataforma, genero, gameplay_min, gameplay_max, metacritic_min, metacritic_max, faltando, ordem } = req.query;
+    const {
+      titulo,
+      plataforma,
+      genero,
+      gameplay_min,
+      gameplay_max,
+      metacritic_min,
+      metacritic_max,
+      faltando,
+      ordem,
+      aproximado,
+      limit,
+      plataforma_id,
+      identificador_externo,
+    } = req.query;
+
+    const tituloStr = typeof titulo === 'string' ? titulo.trim() : '';
+    const permitirAproximado = aproximado === '1' || aproximado === 'true';
+    const rawLimit = limit !== undefined ? Number.parseInt(limit, 10) : NaN;
+    const limitNum = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : null;
+
+    const usuarioOpcional = extrairUsuarioOpcional(req);
+    const platIdNum = plataforma_id !== undefined ? Number.parseInt(plataforma_id, 10) : NaN;
+    const idExternoStr = typeof identificador_externo === 'string' ? identificador_externo.trim().slice(0, 64) : '';
+    const buscarPorVinculoExterno = Boolean(
+      usuarioOpcional && Number.isInteger(platIdNum) && platIdNum > 0 && idExternoStr
+    );
+
+    const temFiltrosSqlAdicionais = Boolean(
+      plataforma || genero || gameplay_min || gameplay_max || metacritic_min || metacritic_max || faltando
+    );
+
     let query = `
       SELECT 
         j.*, 
@@ -189,74 +233,144 @@ app.get('/jogos', async (req, res) => {
     const values = [];
     let paramIndex = 1;
 
-    if (titulo) {
-        whereClauses.push(`j.titulo ILIKE $${paramIndex++}`);
-        values.push(`%${titulo}%`);
-    }
-    if (plataforma) {
-        whereClauses.push(`j.plataforma = $${paramIndex++}`);
-        values.push(plataforma);
-    }
-    if (gameplay_min) {
-        whereClauses.push(`j.gameplay_minutos >= $${paramIndex++}`);
-        values.push(gameplay_min);
-    }
-    if (gameplay_max) {
-        whereClauses.push(`j.gameplay_minutos <= $${paramIndex++}`);
-        values.push(gameplay_max);
-    }
-    if (metacritic_min) {
-        whereClauses.push(`j.metacritic >= $${paramIndex++}`);
-        values.push(metacritic_min);
-    }
-    if (metacritic_max) {
-        whereClauses.push(`j.metacritic <= $${paramIndex++}`);
-        values.push(metacritic_max);
-    }
-    if (genero) {
-        query += ` JOIN jogo_generos jg_filter ON j.id = jg_filter.game_id JOIN generos g_filter ON jg_filter.genero_id = g_filter.id`;
-        whereClauses.push(`g_filter.name = $${paramIndex++}`);
-        values.push(genero);
-    }
-    if (faltando === 'sem_capa') {
-        whereClauses.push(`(j.capa IS NULL OR btrim(j.capa) = '')`);
-    } else if (faltando === 'sem_generos') {
-        whereClauses.push(`NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id)`);
-    } else if (faltando === 'sem_hltb') {
-        whereClauses.push(`(j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0)`);
-    } else if (faltando === 'sem_metacritic') {
-        whereClauses.push(`j.metacritic IS NULL`);
-    } else if (faltando === 'sem_rawg') {
-        whereClauses.push(`j.rawg_id IS NULL`);
-    } else if (faltando === 'incompletos') {
-        whereClauses.push(`((j.capa IS NULL OR btrim(j.capa) = '') OR NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id) OR j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0 OR j.metacritic IS NULL)`);
-    }
-
-    if (whereClauses.length > 0) {
-        query += ` WHERE ${whereClauses.join(' AND ')}`;
-    }
-
-    let orderBySql = 'j.titulo ASC';
-    if (ordem === 'recentes') {
-        orderBySql = 'j.id DESC';
-    } else if (ordem === 'antigos') {
-        orderBySql = 'j.id ASC';
-    }
-
-    query += ` GROUP BY j.id ORDER BY ${orderBySql}`;
-
     try {
-        const [filteredResult, totalResult] = await Promise.all([
-            db.query(query, values),
-            db.query('SELECT COUNT(*) FROM jogos')
-        ]);
-        res.status(200).json({
-            filteredGames: filteredResult.rows,
-            totalGames: parseInt(totalResult.rows[0].count, 10)
+      let buscaResultado = null;
+      let totalGames = null;
+      let rankPorId = null;
+      let vinculoIdsSet = null;
+
+      if (tituloStr || buscarPorVinculoExterno) {
+        const promessas = [db.query('SELECT id, titulo, lancamento FROM jogos')];
+        if (buscarPorVinculoExterno) {
+          promessas.push(
+            db.query(
+              `SELECT DISTINCT jogo_id FROM posses
+               WHERE plataforma_id = $1 AND identificador_externo = $2
+               UNION
+               SELECT DISTINCT jogo_id FROM importacoes_pendentes
+               WHERE plataforma_id = $1 AND identificador_externo = $2 AND jogo_id IS NOT NULL`,
+              [platIdNum, idExternoStr]
+            )
+          );
+        }
+
+        const [jogosBaseRes, vinculoRes] = await Promise.all(promessas);
+        totalGames = jogosBaseRes.rows.length;
+        vinculoIdsSet = new Set(vinculoRes ? vinculoRes.rows.map((r) => r.jogo_id) : []);
+
+        const limitePreSql = temFiltrosSqlAdicionais || ordem === 'recentes' || ordem === 'antigos' ? null : limitNum;
+        buscaResultado = buscarTitulosNoCatalogo(jogosBaseRes.rows, tituloStr, {
+          permitirAproximado,
+          limit: limitePreSql,
+          idsVinculoExterno: vinculoIdsSet,
         });
+
+        if (buscaResultado.matches.length === 0) {
+          return res.status(200).json({
+            filteredGames: [],
+            totalGames,
+            buscaMeta: {
+              fallback_aproximado: false,
+              query_normalizada: buscaResultado.query_normalizada,
+              tem_vinculo_externo: false,
+            },
+          });
+        }
+
+        const matchedIds = buscaResultado.matches.map((m) => m.id);
+        rankPorId = new Map(matchedIds.map((id, idx) => [id, idx]));
+        whereClauses.push(`j.id = ANY($${paramIndex++}::int[])`);
+        values.push(matchedIds);
+      }
+
+      if (plataforma) {
+          whereClauses.push(`j.plataforma = $${paramIndex++}`);
+          values.push(plataforma);
+      }
+      if (gameplay_min) {
+          whereClauses.push(`j.gameplay_minutos >= $${paramIndex++}`);
+          values.push(gameplay_min);
+      }
+      if (gameplay_max) {
+          whereClauses.push(`j.gameplay_minutos <= $${paramIndex++}`);
+          values.push(gameplay_max);
+      }
+      if (metacritic_min) {
+          whereClauses.push(`j.metacritic >= $${paramIndex++}`);
+          values.push(metacritic_min);
+      }
+      if (metacritic_max) {
+          whereClauses.push(`j.metacritic <= $${paramIndex++}`);
+          values.push(metacritic_max);
+      }
+      if (genero) {
+          query += ` JOIN jogo_generos jg_filter ON j.id = jg_filter.game_id JOIN generos g_filter ON jg_filter.genero_id = g_filter.id`;
+          whereClauses.push(`g_filter.name = $${paramIndex++}`);
+          values.push(genero);
+      }
+      if (faltando === 'sem_capa') {
+          whereClauses.push(`(j.capa IS NULL OR btrim(j.capa) = '')`);
+      } else if (faltando === 'sem_generos') {
+          whereClauses.push(`NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id)`);
+      } else if (faltando === 'sem_hltb') {
+          whereClauses.push(`(j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0)`);
+      } else if (faltando === 'sem_metacritic') {
+          whereClauses.push(`j.metacritic IS NULL`);
+      } else if (faltando === 'sem_rawg') {
+          whereClauses.push(`j.rawg_id IS NULL`);
+      } else if (faltando === 'incompletos') {
+          whereClauses.push(`((j.capa IS NULL OR btrim(j.capa) = '') OR NOT EXISTS (SELECT 1 FROM jogo_generos jg_chk WHERE jg_chk.game_id = j.id) OR j.gameplay_minutos IS NULL OR j.gameplay_minutos <= 0 OR j.metacritic IS NULL)`);
+      }
+
+      if (whereClauses.length > 0) {
+          query += ` WHERE ${whereClauses.join(' AND ')}`;
+      }
+
+      let orderBySql = 'j.titulo ASC';
+      if (ordem === 'recentes') {
+          orderBySql = 'j.id DESC';
+      } else if (ordem === 'antigos') {
+          orderBySql = 'j.id ASC';
+      }
+
+      query += ` GROUP BY j.id ORDER BY ${orderBySql}`;
+      if (limitNum && !rankPorId) {
+          query += ` LIMIT $${paramIndex++}`;
+          values.push(limitNum);
+      }
+
+      const [filteredResult, totalResult] = totalGames === null
+        ? await Promise.all([db.query(query, values), db.query('SELECT COUNT(*) FROM jogos')])
+        : [await db.query(query, values), null];
+
+      let rows = filteredResult.rows;
+      if (rankPorId && ordem !== 'recentes' && ordem !== 'antigos') {
+        rows = rows.slice().sort((a, b) => (rankPorId.get(a.id) ?? 999999) - (rankPorId.get(b.id) ?? 999999));
+      }
+      if (limitNum && rows.length > limitNum) {
+        rows = rows.slice(0, limitNum);
+      }
+      if (vinculoIdsSet && vinculoIdsSet.size > 0) {
+        rows = rows.map((row) =>
+          vinculoIdsSet.has(row.id) ? { ...row, vinculo_steam_conhecido: true } : row
+        );
+      }
+
+      const payload = {
+        filteredGames: rows,
+        totalGames: totalGames !== null ? totalGames : parseInt(totalResult.rows[0].count, 10),
+      };
+      if (buscaResultado) {
+        payload.buscaMeta = {
+          fallback_aproximado: buscaResultado.fallback_aproximado && rows.length > 0,
+          query_normalizada: buscaResultado.query_normalizada,
+          tem_vinculo_externo: rows.some((r) => r.vinculo_steam_conhecido === true),
+        };
+      }
+      res.status(200).json(payload);
     } catch (err) {
-        console.error("Erro ao procurar jogos:", err);
-        res.status(500).json({ error: 'Erro ao procurar os jogos no banco de dados.' });
+      console.error("Erro ao procurar jogos:", err);
+      res.status(500).json({ error: 'Erro ao procurar os jogos no banco de dados.' });
     }
 });
 
