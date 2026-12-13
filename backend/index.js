@@ -6,6 +6,11 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('./db');
 const { resolverCapasSteamEmLote, steamLibraryCoverFallbackUrl } = require('./steam-covers');
+const {
+  resolverSteamId64,
+  construirIndiceCatalogoSteam,
+  classificarJogosSteam,
+} = require('./steam-import');
 const { buscarTitulosNoCatalogo } = require('./busca-titulo');
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -1581,19 +1586,40 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
 
 // Vincula (ou atualiza) a conta externa do usuário numa plataforma. Upsert:
 // vincular de novo com um id diferente corrige, sem precisar de endpoint de
-// editar separado.
+// editar separado. Para Steam, aceita SteamID64, URL /profiles/... ou /id/...
+// (resolvida via ISteamUser/ResolveVanityURL) e grava sempre o SteamID64.
 app.post('/contas-plataforma', autenticar, async (req, res) => {
   const { plataforma_id, identificador_externo } = req.body || {};
   if (!plataforma_id || typeof identificador_externo !== 'string' || !identificador_externo.trim()) {
     return res.status(400).json({ error: 'plataforma_id e identificador_externo são obrigatórios.' });
   }
   try {
+    const platRes = await db.query('SELECT id, nome FROM plataformas WHERE id = $1', [plataforma_id]);
+    const plataforma = platRes.rows[0];
+    if (!plataforma) {
+      return res.status(400).json({ error: 'Plataforma inexistente.' });
+    }
+
+    let identificadorFinal = identificador_externo.trim();
+    if (plataforma.nome === 'Steam') {
+      try {
+        identificadorFinal = await resolverSteamId64(identificadorFinal, {
+          steamApiKey: process.env.STEAM_API_KEY,
+        });
+      } catch (steamErr) {
+        if (steamErr && steamErr.status) {
+          return res.status(steamErr.status).json({ error: steamErr.message });
+        }
+        throw steamErr;
+      }
+    }
+
     const result = await db.query(
       `INSERT INTO contas_plataforma (usuario_id, plataforma_id, identificador_externo)
        VALUES ($1, $2, $3)
        ON CONFLICT (usuario_id, plataforma_id) DO UPDATE SET identificador_externo = EXCLUDED.identificador_externo
        RETURNING *`,
-      [req.usuario.id, plataforma_id, identificador_externo.trim()]
+      [req.usuario.id, plataforma_id, identificadorFinal]
     );
     res.status(200).json(result.rows[0]);
   } catch (err) {
@@ -1614,12 +1640,17 @@ app.post('/contas-plataforma', autenticar, async (req, res) => {
 // sem clustering).
 const importacoesEmAndamento = new Set();
 
-// Fase 4c: importa a biblioteca da Steam pra importacoes_pendentes (staging).
-// Não toca em jogos nem cria posse aqui — só grava o material bruto pra
-// revisão humana depois (Fase 4d/4f). Checagem em duas camadas, escopada por
-// plataforma: já existe posse com esse appid (já resolvido antes, mesmo que o
-// pendente já tenha sido limpo) → pula; senão já existe pendente com esse
-// título (ainda esperando revisão) → pula; senão insere.
+// Importa a biblioteca da Steam fazendo match automático contra o catálogo
+// global (jogos) para usuários comuns:
+// 1) Se o usuário já tem posse na Steam com aquele appid -> conta em ja_possuidos.
+// 2) Se há match seguro no catálogo (appid inequívoco em posses/curadoria ou
+//    título normalizado Nível 1 com candidato único):
+//    - Se o usuário já tem posse manual desse jogo na Steam (identificador_externo
+//      NULL), apenas preenche o appid e conta em ja_possuidos.
+//    - Caso contrário, cria a posse automaticamente e retorna em jogos_adicionados.
+// 3) Sem match ou em caso de ambiguidade (ex.: remakes) -> vai para importacoes_pendentes.
+// Nunca cria entradas novas em jogos (catálogo global segue sob confirmação humana).
+// Para contas is_admin = true, continua em modo curadoria (pula catalogados e não cria posses).
 app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
   const steamApiKey = process.env.STEAM_API_KEY;
   if (!steamApiKey) {
@@ -1644,6 +1675,9 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
 
     const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${steamApiKey}&steamid=${conta.identificador_externo}&format=json&include_appinfo=1`;
     const steamRes = await fetch(url);
+    if (!steamRes || !steamRes.ok) {
+      return res.status(502).json({ error: 'A API da Steam respondeu com erro ao consultar os jogos. Tente novamente.' });
+    }
     const steamData = await steamRes.json();
     const jogosSteam = steamData && steamData.response && steamData.response.games;
     if (!jogosSteam) {
@@ -1652,82 +1686,144 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
 
     const ehAdmin = await verificarIsAdmin(req.usuario.id);
 
-    // Limpa os pendentes não resolvidos (ou toda a staging em contas comuns)
-    // antes de popular do zero — evita pendente obsoleto coexistindo com o import
-    // fresco. Para admin, preserva registros já resolvidos (jogo_id IS NOT NULL)
-    // para lembrar appids já associados ao catálogo global entre Steam IDs diferentes
-    // sem criar posses falsas na conta admin.
-    if (ehAdmin) {
-      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
-    } else {
-      await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
-    }
-
-    let appIdsJaConhecidos;
-    let titulosNoCatalogo = null;
-    if (ehAdmin) {
-      const [possesGlobaisRes, resolvidosRes, titulosRes] = await Promise.all([
+    const consultasLeitura = [
+      db.query('SELECT id, titulo FROM jogos'),
+      db.query(
+        `SELECT DISTINCT identificador_externo, jogo_id
+         FROM posses
+         WHERE plataforma_id = $1 AND identificador_externo IS NOT NULL
+         UNION
+         SELECT DISTINCT identificador_externo, jogo_id
+         FROM importacoes_pendentes
+         WHERE plataforma_id = $1 AND jogo_id IS NOT NULL AND identificador_externo IS NOT NULL`,
+        [conta.plataforma_id]
+      ),
+    ];
+    if (!ehAdmin) {
+      consultasLeitura.push(
         db.query(
-          'SELECT DISTINCT identificador_externo FROM posses WHERE plataforma_id = $1 AND identificador_externo IS NOT NULL',
-          [conta.plataforma_id]
-        ),
-        db.query(
-          'SELECT DISTINCT identificador_externo FROM importacoes_pendentes WHERE plataforma_id = $1 AND jogo_id IS NOT NULL AND identificador_externo IS NOT NULL',
-          [conta.plataforma_id]
-        ),
-        db.query('SELECT DISTINCT LOWER(BTRIM(titulo)) AS titulo_norm FROM jogos WHERE titulo IS NOT NULL'),
-      ]);
-      appIdsJaConhecidos = new Set([
-        ...possesGlobaisRes.rows.map((r) => String(r.identificador_externo)),
-        ...resolvidosRes.rows.map((r) => String(r.identificador_externo)),
-      ]);
-      titulosNoCatalogo = new Set(titulosRes.rows.map((r) => r.titulo_norm));
-    } else {
-      const possesExistentesResult = await db.query(
-        'SELECT identificador_externo FROM posses WHERE usuario_id = $1 AND plataforma_id = $2 AND identificador_externo IS NOT NULL',
-        [req.usuario.id, conta.plataforma_id]
+          `SELECT id, jogo_id, identificador_externo
+           FROM posses
+           WHERE usuario_id = $1 AND plataforma_id = $2`,
+          [req.usuario.id, conta.plataforma_id]
+        )
       );
-      appIdsJaConhecidos = new Set(possesExistentesResult.rows.map((r) => String(r.identificador_externo)));
     }
 
-    const appIdsParaInserir = [];
-    const titulosParaInserir = [];
+    const [jogosCatalogoRes, vinculosAppIdRes, possesUsuarioRes] = await Promise.all(consultasLeitura);
 
-    for (const jogo of jogosSteam) {
-      const appid = String(jogo.appid);
-      if (appIdsJaConhecidos.has(appid)) continue;
-      if (titulosNoCatalogo && typeof jogo.name === 'string' && titulosNoCatalogo.has(jogo.name.trim().toLowerCase())) continue;
+    const indice = construirIndiceCatalogoSteam({
+      jogos: jogosCatalogoRes.rows,
+      vinculosAppId: vinculosAppIdRes.rows,
+    });
 
-      appIdsParaInserir.push(appid);
-      titulosParaInserir.push(jogo.name);
-    }
+    const classificacao = classificarJogosSteam({
+      jogosSteam,
+      indice,
+      ehAdmin,
+      possesUsuarioNaSteam: possesUsuarioRes ? possesUsuarioRes.rows : [],
+    });
 
-    let novosPendentes = 0;
-    if (appIdsParaInserir.length > 0) {
+    const appIdsPendentes = classificacao.pendentesParaInserir.map((p) => p.appid);
+    const titulosPendentes = classificacao.pendentesParaInserir.map((p) => p.titulo);
+    let capasPendentes = [];
+    if (appIdsPendentes.length > 0) {
       // Consulta IStoreBrowseService em lote apenas para os jogos pendentes —
       // resolve library_capsule vertical (incluindo hashes da CDN) e aplica
       // fallback pra library_600x900.jpg se algum item não vier ou a API oscilar.
-      const capasResolvidas = await resolverCapasSteamEmLote(appIdsParaInserir);
-      const capasParaInserir = appIdsParaInserir.map(
+      const capasResolvidas = await resolverCapasSteamEmLote(appIdsPendentes);
+      capasPendentes = appIdsPendentes.map(
         (appid) => capasResolvidas.get(appid) || steamLibraryCoverFallbackUrl(appid)
       );
-
-      const insertResult = await db.query(
-        `INSERT INTO importacoes_pendentes (usuario_id, plataforma_id, identificador_externo, titulo, capa)
-         SELECT $1, $2, u.identificador_externo, u.titulo, u.capa
-         FROM UNNEST($3::varchar[], $4::varchar[], $5::text[]) AS u(identificador_externo, titulo, capa)
-         ON CONFLICT (usuario_id, plataforma_id, titulo) DO NOTHING`,
-        [req.usuario.id, conta.plataforma_id, appIdsParaInserir, titulosParaInserir, capasParaInserir]
-      );
-      novosPendentes = insertResult.rowCount;
     }
 
-    await db.query(
-      'UPDATE contas_plataforma SET ultima_sincronizacao = now() WHERE usuario_id = $1 AND plataforma_id = $2',
-      [req.usuario.id, conta.plataforma_id]
-    );
+    let jaPossuidos = classificacao.jaPossuidos;
+    let novosPendentes = 0;
+    let jogosAdicionados = [];
 
-    res.status(200).json({ total_steam: jogosSteam.length, novos_pendentes: novosPendentes });
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+
+      // Limpa os pendentes não resolvidos (ou toda a staging em contas comuns)
+      // antes de popular do zero — evita pendente obsoleto coexistindo com o import
+      // fresco. Para admin, preserva registros já resolvidos (jogo_id IS NOT NULL)
+      // para lembrar appids já associados ao catálogo global entre Steam IDs diferentes
+      // sem criar posses falsas na conta admin.
+      if (ehAdmin) {
+        await client.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
+      } else {
+        await client.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+      }
+
+      if (!ehAdmin && classificacao.possesParaVincularAppId.length > 0) {
+        const posseIds = classificacao.possesParaVincularAppId.map((p) => p.posseId);
+        const appIdsVincular = classificacao.possesParaVincularAppId.map((p) => p.appid);
+        await client.query(
+          `UPDATE posses AS p
+           SET identificador_externo = u.identificador_externo
+           FROM UNNEST($2::int[], $3::varchar[]) AS u(posse_id, identificador_externo)
+           WHERE p.id = u.posse_id
+             AND p.usuario_id = $1
+             AND p.identificador_externo IS NULL`,
+          [req.usuario.id, posseIds, appIdsVincular]
+        );
+      }
+
+      if (!ehAdmin && classificacao.possesParaCriar.length > 0) {
+        const jogoIdsCriar = classificacao.possesParaCriar.map((p) => p.jogoId);
+        const appIdsCriar = classificacao.possesParaCriar.map((p) => p.appid);
+        const insertPossesRes = await client.query(
+          `INSERT INTO posses (usuario_id, jogo_id, plataforma_id, identificador_externo)
+           SELECT $1, u.jogo_id, $2, u.identificador_externo
+           FROM UNNEST($3::int[], $4::varchar[]) AS u(jogo_id, identificador_externo)
+           ON CONFLICT (usuario_id, jogo_id, plataforma_id) DO NOTHING
+           RETURNING jogo_id`,
+          [req.usuario.id, conta.plataforma_id, jogoIdsCriar, appIdsCriar]
+        );
+        const inseridosSet = new Set(insertPossesRes.rows.map((r) => Number(r.jogo_id)));
+        const conflitosConcorrentes = classificacao.possesParaCriar.length - inseridosSet.size;
+        if (conflitosConcorrentes > 0) {
+          jaPossuidos += conflitosConcorrentes;
+        }
+        jogosAdicionados = classificacao.possesParaCriar
+          .filter((p) => inseridosSet.has(p.jogoId))
+          .map((p) => ({ id: p.jogoId, titulo: p.titulo }))
+          .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR', { sensitivity: 'base' }));
+      }
+
+      if (appIdsPendentes.length > 0) {
+        const insertResult = await client.query(
+          `INSERT INTO importacoes_pendentes (usuario_id, plataforma_id, identificador_externo, titulo, capa)
+           SELECT $1, $2, u.identificador_externo, u.titulo, u.capa
+           FROM UNNEST($3::varchar[], $4::varchar[], $5::text[]) AS u(identificador_externo, titulo, capa)
+           ON CONFLICT (usuario_id, plataforma_id, titulo) DO NOTHING`,
+          [req.usuario.id, conta.plataforma_id, appIdsPendentes, titulosPendentes, capasPendentes]
+        );
+        novosPendentes = insertResult.rowCount;
+      }
+
+      await client.query(
+        'UPDATE contas_plataforma SET ultima_sincronizacao = now() WHERE usuario_id = $1 AND plataforma_id = $2',
+        [req.usuario.id, conta.plataforma_id]
+      );
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    res.status(200).json({
+      total_steam: jogosSteam.length,
+      ja_possuidos: jaPossuidos,
+      ...(ehAdmin ? { ja_no_catalogo: classificacao.jaNoCatalogo } : {}),
+      adicionados_automaticamente: jogosAdicionados.length,
+      novos_pendentes: novosPendentes,
+      jogos_adicionados: jogosAdicionados,
+    });
   } catch (err) {
     console.error('Erro ao importar da Steam:', err);
     res.status(500).json({ error: 'Erro ao importar da Steam.' });

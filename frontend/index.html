@@ -2365,16 +2365,17 @@
       );
     }
 
-    // Fase 4e da #4: vincular a conta Steam e disparar a importação (staging
-    // em importacoes_pendentes). A revisão dos pendentes é a Fase 4f — aqui só
-    // confirma quantos entraram.
-    function ImportarSteamModal({ onClose, plataformaId, onImportado, isAdmin }) {
+    // Vincula (aceitando SteamID64, /profiles/... ou /id/...) e importa da Steam
+    // em um fluxo unificado, exibindo o resumo de jogos adicionados automaticamente
+    // (match seguro com o catálogo global) e pendentes de revisão.
+    function ImportarSteamModal({ onClose, plataformaId, onImportado, onRevisarPendentes, isAdmin }) {
       const [contaAtual, setContaAtual] = useState(null);
       const [carregando, setCarregando] = useState(true);
       const [steamId, setSteamId] = useState('');
-      const [vinculando, setVinculando] = useState(false);
-      const [importando, setImportando] = useState(false);
-      const [mensagem, setMensagem] = useState('');
+      const [processando, setProcessando] = useState(false);
+      const [etapa, setEtapa] = useState('');
+      const [resultado, setResultado] = useState(null);
+      const [mostrarAdicionados, setMostrarAdicionados] = useState(false);
       const [erro, setErro] = useState('');
 
       useEffect(() => {
@@ -2393,74 +2394,190 @@
         carregar();
       }, [plataformaId]);
 
-      const handleVincular = async (e) => {
+      const valorDigitado = steamId.trim();
+      const precisaVincular = !contaAtual || contaAtual.identificador_externo !== valorDigitado;
+
+      const handleVincularEImportar = async (e) => {
         e.preventDefault();
-        setErro(''); setMensagem(''); setVinculando(true);
+        if (!valorDigitado || processando) return;
+        setErro('');
+        setResultado(null);
+        setMostrarAdicionados(false);
+        setProcessando(true);
+
+        let faseAtual = precisaVincular ? 'vinculando' : 'importando';
         try {
-          const res = await axios.post(`${BACKEND_URL}/contas-plataforma`, { plataforma_id: plataformaId, identificador_externo: steamId.trim() });
-          setContaAtual(res.data);
-          setMensagem('Conta vinculada.');
+          let contaAtiva = contaAtual;
+          if (precisaVincular) {
+            setEtapa('vinculando');
+            const resLink = await axios.post(`${BACKEND_URL}/contas-plataforma`, {
+              plataforma_id: plataformaId,
+              identificador_externo: valorDigitado,
+            });
+            contaAtiva = resLink.data;
+            setContaAtual(contaAtiva);
+            setSteamId(contaAtiva.identificador_externo);
+          }
+
+          faseAtual = 'importando';
+          setEtapa('importando');
+          const resImp = await axios.post(`${BACKEND_URL}/contas-plataforma/steam/importar`);
+          if (contaAtiva) {
+            setContaAtual({ ...contaAtiva, ultima_sincronizacao: new Date().toISOString() });
+          }
+          setResultado(resImp.data);
+          if (onImportado) onImportado(resImp.data);
         } catch (err) {
-          setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao vincular.');
+          const fallbackMsg = faseAtual === 'vinculando'
+            ? 'Erro ao vincular conta Steam.'
+            : 'Erro ao importar da Steam.';
+          setErro((err.response && err.response.data && err.response.data.error) || fallbackMsg);
         } finally {
-          setVinculando(false);
+          setProcessando(false);
+          setEtapa('');
         }
       };
 
-      const handleImportar = async () => {
-        setErro(''); setMensagem(''); setImportando(true);
-        try {
-          const res = await axios.post(`${BACKEND_URL}/contas-plataforma/steam/importar`);
-          setMensagem(`${res.data.total_steam} jogos na Steam, ${res.data.novos_pendentes} novo(s) pra revisar.`);
-          onImportado();
-        } catch (err) {
-          setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao importar.');
-        } finally {
-          setImportando(false);
-        }
-      };
+      const textoBotaoPrincipal = processando
+        ? (etapa === 'vinculando' ? 'Vinculando perfil...' : 'Importando jogos...')
+        : (!contaAtual
+          ? 'Vincular e importar'
+          : (precisaVincular ? 'Atualizar e importar' : 'Importar agora'));
+
+      const jogosAdicionados = (resultado && Array.isArray(resultado.jogos_adicionados))
+        ? resultado.jogos_adicionados
+        : [];
+      const pendentesCount = resultado ? Number(resultado.novos_pendentes || 0) : 0;
 
       return (
         <div className="modal-backdrop p-4">
-          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-white/10">
+          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[85vh]">
             <div className="px-6 py-4 border-b border-white/10">
               <h2 className="text-xl font-bold text-zl-text">{isAdmin ? 'Importar da Steam para o Catálogo Global' : 'Importar da Steam'}</h2>
             </div>
-            <div className="p-6 space-y-4">
-              {isAdmin && (
+            <div className="p-6 space-y-4 overflow-y-auto flex-grow">
+              {isAdmin ? (
                 <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
-                  Informe o SteamID64 de qualquer perfil público para popular o catálogo global. Jogos já cadastrados são ignorados e nenhuma posse será criada na conta admin.
+                  Informe o SteamID64 ou o link de qualquer perfil público para popular o catálogo global. Jogos já cadastrados são ignorados e nenhuma posse será criada na conta admin.
+                </p>
+              ) : (
+                <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                  Jogos que já existem no catálogo global são adicionados automaticamente à sua biblioteca. Apenas os não encontrados (ou com título ambíguo) ficam pendentes de revisão.
                 </p>
               )}
               {carregando ? (
                 <div className="text-zl-accent text-sm animate-pulse">Carregando...</div>
               ) : (
                 <React.Fragment>
-                  <form onSubmit={handleVincular} className="space-y-2">
-                    <label className="block text-sm font-semibold text-zl-muted">SteamID64</label>
-                    <div className="flex gap-2">
-                      <input value={steamId} onChange={(e) => setSteamId(e.target.value)} placeholder="76561198..." className="flex-grow p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
-                      <button type="submit" disabled={vinculando || !steamId.trim()} className="px-4 py-2 bg-zl-bg hover:bg-white/10 border border-white/15 disabled:opacity-50 text-zl-text font-semibold rounded-lg transition-colors">
-                        {vinculando ? 'Vinculando...' : (contaAtual ? 'Atualizar' : 'Vincular')}
-                      </button>
+                  <form onSubmit={handleVincularEImportar} className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-sm font-semibold text-zl-muted">SteamID64 ou link do perfil Steam</label>
+                      <input
+                        value={steamId}
+                        onChange={(e) => setSteamId(e.target.value)}
+                        placeholder="76561198... ou steamcommunity.com/id/seu-perfil"
+                        disabled={processando}
+                        className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand disabled:opacity-60"
+                      />
+                      <p className="text-xs text-zl-muted">
+                        Aceita SteamID64 (17 dígitos), link <code className="text-zl-text/80">/profiles/...</code> ou <code className="text-zl-text/80">/id/...</code>. Deixe os &quot;Detalhes de jogos&quot; públicos na Steam.
+                      </p>
+                      {contaAtual && contaAtual.ultima_sincronizacao && (
+                        <p className="text-xs text-zl-muted">Última sincronização: {new Date(contaAtual.ultima_sincronizacao).toLocaleString('pt-BR')}</p>
+                      )}
                     </div>
-                    {contaAtual && contaAtual.ultima_sincronizacao && (
-                      <p className="text-xs text-zl-muted">Última sincronização: {new Date(contaAtual.ultima_sincronizacao).toLocaleString('pt-BR')}</p>
-                    )}
+
+                    <button
+                      type="submit"
+                      disabled={processando || !valorDigitado}
+                      className="w-full py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 text-white font-semibold rounded-lg transition-colors"
+                    >
+                      {textoBotaoPrincipal}
+                    </button>
                   </form>
 
                   {erro && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{erro}</div>}
-                  {mensagem && <div className="px-3 py-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-sm">{mensagem}</div>}
 
-                  {contaAtual && (
-                    <button type="button" onClick={handleImportar} disabled={importando} className="w-full py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 text-white font-semibold rounded-lg transition-colors">
-                      {importando ? 'Importando...' : 'Importar agora'}
-                    </button>
+                  {resultado && (
+                    <div className="rounded-lg bg-zl-bg/80 border border-emerald-500/30 p-4 space-y-3">
+                      <div className="text-sm font-semibold text-emerald-300">
+                        Importação concluída — {resultado.total_steam} jogo(s) encontrado(s) na Steam
+                      </div>
+
+                      {isAdmin ? (
+                        <div className="grid grid-cols-2 gap-2 text-center">
+                          <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                            <div className="text-lg font-bold text-zl-text">{resultado.ja_no_catalogo || 0}</div>
+                            <div className="text-xs text-zl-muted">Já no catálogo</div>
+                          </div>
+                          <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                            <div className={`text-lg font-bold ${pendentesCount > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{pendentesCount}</div>
+                            <div className="text-xs text-zl-muted">Para curadoria</div>
+                          </div>
+                        </div>
+                      ) : (
+                        <React.Fragment>
+                          <div className="grid grid-cols-3 gap-2 text-center">
+                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                              <div className={`text-lg font-bold ${(resultado.adicionados_automaticamente || 0) > 0 ? 'text-emerald-300' : 'text-zl-text'}`}>
+                                {resultado.adicionados_automaticamente || 0}
+                              </div>
+                              <div className="text-xs text-zl-muted">Adicionados</div>
+                            </div>
+                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                              <div className="text-lg font-bold text-zl-text">{resultado.ja_possuidos || 0}</div>
+                              <div className="text-xs text-zl-muted">Já na biblioteca</div>
+                            </div>
+                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                              <div className={`text-lg font-bold ${pendentesCount > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{pendentesCount}</div>
+                              <div className="text-xs text-zl-muted">Pendentes</div>
+                            </div>
+                          </div>
+
+                          {jogosAdicionados.length > 0 && (
+                            <div className="border-t border-white/10 pt-2.5">
+                              <button
+                                type="button"
+                                onClick={() => setMostrarAdicionados((prev) => !prev)}
+                                className="w-full flex items-center justify-between text-xs font-semibold text-zl-accent hover:text-zl-accent-hover transition-colors"
+                              >
+                                <span>{mostrarAdicionados ? 'Ocultar jogos adicionados' : `Ver jogos adicionados (${jogosAdicionados.length})`}</span>
+                                <span>{mostrarAdicionados ? '▴' : '▾'}</span>
+                              </button>
+                              {mostrarAdicionados && (
+                                <ul className="mt-2 max-h-44 overflow-y-auto space-y-1 pr-1 text-xs text-zl-text/90">
+                                  {jogosAdicionados.map((jogo) => (
+                                    <li key={jogo.id} className="px-2 py-1 rounded bg-zl-surface/80 border border-white/5 truncate" title={jogo.titulo}>
+                                      {jogo.titulo}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+
+                          <p className="text-xs text-zl-muted">
+                            {pendentesCount === 0
+                              ? 'Tudo sincronizado! Nenhum jogo ficou pendente de revisão.'
+                              : 'Os jogos pendentes não foram encontrados no catálogo global ou possuem título ambíguo.'}
+                          </p>
+                        </React.Fragment>
+                      )}
+                    </div>
                   )}
                 </React.Fragment>
               )}
             </div>
-            <div className="bg-zl-bg p-4 flex justify-end border-t border-white/10">
+            <div className="bg-zl-bg p-4 flex items-center justify-end gap-2 border-t border-white/10">
+              {resultado && pendentesCount > 0 && onRevisarPendentes && (
+                <button
+                  type="button"
+                  onClick={onRevisarPendentes}
+                  className="px-4 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg transition-colors"
+                >
+                  Revisar {pendentesCount} pendente{pendentesCount === 1 ? '' : 's'}
+                </button>
+              )}
               <button type="button" onClick={onClose} className="px-5 py-2.5 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text font-semibold rounded-lg border border-white/15">Fechar</button>
             </div>
           </div>
@@ -3077,7 +3194,22 @@
               plataformaId={(plataformas.find((p) => p.nome === 'Steam') || {}).id}
               isAdmin={isAdmin}
               onClose={() => setIsImportarSteamOpen(false)}
-              onImportado={() => {}}
+              onImportado={(dados) => {
+                if (!isAdmin && dados && dados.adicionados_automaticamente > 0) {
+                  fetchBiblioteca(true);
+                }
+                if (modo === 'importacao') {
+                  fetchPendentes(true);
+                }
+              }}
+              onRevisarPendentes={() => {
+                setIsImportarSteamOpen(false);
+                if (modo === 'importacao') {
+                  fetchPendentes(true);
+                } else {
+                  irParaModo('importacao');
+                }
+              }}
             />
           )}
           {resolvendoPendente && (
