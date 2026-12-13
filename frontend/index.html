@@ -2755,6 +2755,17 @@
 
       useEffect(() => { fetchBiblioteca(); }, [fetchBiblioteca]);
 
+      useEffect(() => {
+        const handleVinculosChanged = (e) => {
+          const detail = e && e.detail;
+          if (detail && detail.origem === 'menu' && detail.tipo === 'familiar' && detail.status === 'aceito') {
+            fetchBiblioteca(true);
+          }
+        };
+        window.addEventListener('gameLibVinculosChanged', handleVinculosChanged);
+        return () => window.removeEventListener('gameLibVinculosChanged', handleVinculosChanged);
+      }, [fetchBiblioteca]);
+
       // Modo catálogo usa os mesmos filtros, mas server-side (GET /jogos já
       // suporta) — o catálogo inteiro (328+ jogos) não escala bem filtrando
       // no cliente como a biblioteca pessoal (2d) faz.
@@ -3705,19 +3716,59 @@
       );
     }
 
-    // Menu de conta no cabeçalho da index e do perfil — exibe a imagem de
-    // exibição (ou inicial colorida) sincronizada com GET /perfil/me.
+    // Menu de conta no cabeçalho da index, perfil e página do jogo — exibe a
+    // imagem de exibição (ou inicial colorida) sincronizada com GET /perfil/me,
+    // indicador numérico de solicitações pendentes (amizade + vínculo familiar)
+    // e mini-cards com ações rápidas Aceitar/Recusar no dropdown (Issue #45).
     function MenuUsuario({ username, onLogout }) {
       const [aberto, setAberto] = useState(false);
       const [avatarUrl, setAvatarUrl] = useState(() => localStorage.getItem('gameLibAvatarUrl') || null);
+      const [pendentes, setPendentes] = useState([]);
+      const [processandoId, setProcessandoId] = useState(null);
+      const [erroSolicitacao, setErroSolicitacao] = useState('');
       const menuRef = useRef(null);
+      const ultimaBuscaPendentesRef = useRef(0);
+      const reqPendentesSeqRef = useRef(0);
+      const montadoRef = useRef(true);
+
+      useEffect(() => {
+        montadoRef.current = true;
+        return () => { montadoRef.current = false; };
+      }, []);
+
+      const carregarPendentes = useCallback(async (opcoes) => {
+        const forcar = !!(opcoes && opcoes.forcar);
+        if (!username) {
+          setPendentes([]);
+          return;
+        }
+        const agora = Date.now();
+        if (!forcar && agora - ultimaBuscaPendentesRef.current < 5000) return;
+        ultimaBuscaPendentesRef.current = agora;
+        const seq = ++reqPendentesSeqRef.current;
+        try {
+          const res = await axios.get(`${BACKEND_URL}/vinculos/pendentes`);
+          if (!montadoRef.current || seq !== reqPendentesSeqRef.current) return;
+          setPendentes(Array.isArray(res.data) ? res.data : []);
+          setErroSolicitacao('');
+        } catch (err) {
+          // silencioso — mantém o último estado válido em falhas transitórias
+        }
+      }, [username]);
 
       useEffect(() => {
         const fecharSeClicouFora = (e) => {
           if (menuRef.current && !menuRef.current.contains(e.target)) setAberto(false);
         };
+        const fecharComEsc = (e) => {
+          if (e.key === 'Escape') setAberto(false);
+        };
         document.addEventListener('mousedown', fecharSeClicouFora);
-        return () => document.removeEventListener('mousedown', fecharSeClicouFora);
+        document.addEventListener('keydown', fecharComEsc);
+        return () => {
+          document.removeEventListener('mousedown', fecharSeClicouFora);
+          document.removeEventListener('keydown', fecharComEsc);
+        };
       }, []);
 
       useEffect(() => {
@@ -3729,7 +3780,10 @@
       }, []);
 
       useEffect(() => {
-        if (!username) return;
+        if (!username) {
+          setPendentes([]);
+          return;
+        }
         let cancelado = false;
         axios.get(`${BACKEND_URL}/perfil/me`)
           .then((res) => {
@@ -3740,15 +3794,93 @@
             else localStorage.removeItem('gameLibAvatarUrl');
           })
           .catch(() => {});
+        carregarPendentes({ forcar: true });
         return () => { cancelado = true; };
-      }, [username]);
+      }, [username, carregarPendentes]);
+
+      useEffect(() => {
+        if (!username) return;
+        const handleFocus = () => carregarPendentes({ forcar: false });
+        const handleVisibilityChange = () => {
+          if (document.visibilityState === 'visible') {
+            carregarPendentes({ forcar: false });
+          }
+        };
+        const handleVinculosChanged = (e) => {
+          const detail = e && e.detail;
+          if (!detail || detail.origem !== 'menu') {
+            carregarPendentes({ forcar: true });
+          }
+        };
+        window.addEventListener('focus', handleFocus);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('gameLibVinculosChanged', handleVinculosChanged);
+        return () => {
+          window.removeEventListener('focus', handleFocus);
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+          window.removeEventListener('gameLibVinculosChanged', handleVinculosChanged);
+        };
+      }, [username, carregarPendentes]);
+
+      const handleToggleMenu = () => {
+        setAberto((estadoAtual) => {
+          const proximo = !estadoAtual;
+          if (proximo) {
+            setErroSolicitacao('');
+            carregarPendentes({ forcar: true });
+          }
+          return proximo;
+        });
+      };
+
+      const resolverSolicitacao = async (item, status) => {
+        setProcessandoId(item.id);
+        setErroSolicitacao('');
+        try {
+          await axios.patch(`${BACKEND_URL}/vinculos/${item.id}`, { status });
+          setPendentes((atuais) => atuais.filter((p) => p.id !== item.id));
+          window.dispatchEvent(new CustomEvent('gameLibVinculosChanged', {
+            detail: {
+              origem: 'menu',
+              id: item.id,
+              tipo: item.tipo,
+              status,
+              solicitante_username: item.solicitante_username,
+            },
+          }));
+          carregarPendentes({ forcar: true });
+        } catch (err) {
+          if (err.response && err.response.status === 409) {
+            setPendentes((atuais) => atuais.filter((p) => p.id !== item.id));
+            window.dispatchEvent(new CustomEvent('gameLibVinculosChanged', {
+              detail: { origem: 'menu', id: item.id, tipo: item.tipo, status },
+            }));
+            carregarPendentes({ forcar: true });
+          } else {
+            setErroSolicitacao(
+              (err.response && err.response.data && err.response.data.error) ||
+              'Não foi possível processar a solicitação.'
+            );
+          }
+        } finally {
+          if (montadoRef.current) setProcessandoId(null);
+        }
+      };
+
+      const totalPendentes = pendentes.length;
+      const textoBadge = totalPendentes > 99 ? '99+' : String(totalPendentes);
+      const ariaLabelBotao = totalPendentes > 0
+        ? `Menu da conta (${totalPendentes} ${totalPendentes === 1 ? 'solicitação pendente' : 'solicitações pendentes'})`
+        : 'Menu da conta';
 
       return (
         <div className="relative flex-shrink-0" ref={menuRef}>
           <button
-            onClick={() => setAberto((a) => !a)}
-            aria-label="Menu da conta"
-            className="rounded-full focus:outline-none group"
+            type="button"
+            onClick={handleToggleMenu}
+            aria-label={ariaLabelBotao}
+            aria-expanded={aberto}
+            className="relative rounded-full focus:outline-none group block"
           >
             <AvatarUsuario
               username={username}
@@ -3756,23 +3888,130 @@
               sizeClass="w-10 h-10 text-sm"
               borderClass="border-2 border-gray-600 group-hover:border-gray-400 transition-colors"
             />
+            {totalPendentes > 0 && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-xs font-bold leading-none tabular-nums flex items-center justify-center ring-2 ring-zl-bg shadow-md"
+              >
+                {textoBadge}
+              </span>
+            )}
           </button>
           {aberto && (
-            <div className="absolute right-0 mt-2 w-48 bg-zl-surface border border-white/10 rounded-lg shadow-2xl p-4 flex flex-col items-center gap-2 z-50">
-              <a
-                href={`/u/${encodeURIComponent(username)}`}
-                className="flex flex-col items-center gap-2 hover:opacity-80 transition-opacity"
-              >
-                <AvatarUsuario
-                  username={username}
-                  avatarUrl={avatarUrl}
-                  sizeClass="w-14 h-14 text-xl"
-                  borderClass="border-2 border-white/15"
-                />
-                <span className="text-zl-text font-semibold text-sm">{username}</span>
-              </a>
-              <button onClick={onLogout} className="text-sm text-zl-muted hover:text-zl-text underline mt-2">Sair</button>
-            </div>
+            totalPendentes === 0 ? (
+              <div className="absolute right-0 mt-2 w-48 bg-zl-surface border border-white/10 rounded-lg shadow-2xl p-4 flex flex-col items-center gap-2 z-50">
+                <a
+                  href={`/u/${encodeURIComponent(username)}`}
+                  className="flex flex-col items-center gap-2 hover:opacity-80 transition-opacity"
+                >
+                  <AvatarUsuario
+                    username={username}
+                    avatarUrl={avatarUrl}
+                    sizeClass="w-14 h-14 text-xl"
+                    borderClass="border-2 border-white/15"
+                  />
+                  <span className="text-zl-text font-semibold text-sm">{username}</span>
+                </a>
+                <button type="button" onClick={onLogout} className="text-sm text-zl-muted hover:text-zl-text underline mt-2">Sair</button>
+              </div>
+            ) : (
+              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-zl-surface border border-white/10 rounded-xl shadow-2xl p-3.5 space-y-3 z-50">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                  <a
+                    href={`/u/${encodeURIComponent(username)}`}
+                    className="flex items-center gap-2.5 min-w-0 hover:opacity-85 transition-opacity"
+                  >
+                    <AvatarUsuario
+                      username={username}
+                      avatarUrl={avatarUrl}
+                      sizeClass="w-9 h-9 text-xs"
+                      borderClass="border-2 border-white/15"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-zl-text font-semibold text-sm truncate">{username}</div>
+                      <div className="text-xs text-zl-brand">Ver perfil →</div>
+                    </div>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="text-xs text-zl-muted hover:text-zl-text underline flex-shrink-0"
+                  >
+                    Sair
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zl-muted uppercase tracking-wide">
+                      Solicitações pendentes
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-xs font-bold tabular-nums">
+                      {totalPendentes}
+                    </span>
+                  </div>
+
+                  {erroSolicitacao && (
+                    <div className="text-xs text-red-400 bg-red-950/50 border border-red-500/30 rounded-md px-2.5 py-1.5">
+                      {erroSolicitacao}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                    {pendentes.map((p) => {
+                      const ocupado = processandoId === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className="bg-zl-bg/75 border border-white/10 rounded-lg p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <a
+                              href={`/u/${encodeURIComponent(p.solicitante_username)}`}
+                              className="flex-shrink-0 hover:opacity-85 transition-opacity"
+                            >
+                              <AvatarUsuario
+                                username={p.solicitante_username}
+                                avatarUrl={p.solicitante_avatar_url}
+                                sizeClass="w-8 h-8 text-xs"
+                                borderClass="border border-white/15"
+                              />
+                            </a>
+                            <p className="text-xs text-zl-text leading-snug min-w-0 break-words">
+                              <a
+                                href={`/u/${encodeURIComponent(p.solicitante_username)}`}
+                                className="font-semibold text-white hover:underline"
+                              >
+                                {p.solicitante_username}
+                              </a>{' '}
+                              {p.tipo === 'amizade' ? 'quer ser seu amigo.' : 'quer criar um vínculo familiar com você.'}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => resolverSolicitacao(p, 'aceito')}
+                              className="py-1.5 px-2 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 rounded-md text-xs font-semibold text-white transition-colors"
+                            >
+                              Aceitar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => resolverSolicitacao(p, 'recusado')}
+                              className="py-1.5 px-2 bg-white/10 hover:bg-rose-600/80 disabled:opacity-50 rounded-md text-xs font-semibold text-zl-text hover:text-white border border-white/15 transition-colors"
+                            >
+                              Recusar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )
           )}
         </div>
       );
@@ -4039,13 +4278,26 @@
         const fecharSeClicouFora = (e) => {
           if (menuRef.current && !menuRef.current.contains(e.target)) setAberto(false);
         };
+        const fecharComEsc = (e) => {
+          if (e.key === 'Escape') setAberto(false);
+        };
         document.addEventListener('mousedown', fecharSeClicouFora);
-        return () => document.removeEventListener('mousedown', fecharSeClicouFora);
+        document.addEventListener('keydown', fecharComEsc);
+        return () => {
+          document.removeEventListener('mousedown', fecharSeClicouFora);
+          document.removeEventListener('keydown', fecharComEsc);
+        };
       }, []);
 
       const chamar = async (fn) => {
         setErro(''); setEnviando(true);
-        try { await fn(); await onChange(); } catch (err) {
+        try {
+          await fn();
+          await onChange();
+          window.dispatchEvent(new CustomEvent('gameLibVinculosChanged', {
+            detail: { origem: 'vinculo-button', tipo },
+          }));
+        } catch (err) {
           setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao processar.');
         } finally { setEnviando(false); }
       };
@@ -4171,13 +4423,34 @@
 
       useEffect(() => { carregar(); }, [carregar]);
 
+      useEffect(() => {
+        const handleVinculosChanged = (e) => {
+          const detail = e && e.detail;
+          if (!detail || detail.origem !== 'perfil-pendentes') {
+            carregar();
+          }
+        };
+        window.addEventListener('gameLibVinculosChanged', handleVinculosChanged);
+        return () => window.removeEventListener('gameLibVinculosChanged', handleVinculosChanged);
+      }, [carregar]);
+
       const resolver = async (id, status) => {
         setProcessando(id);
         try {
           await axios.patch(`${BACKEND_URL}/vinculos/${id}`, { status });
           await carregar();
+          window.dispatchEvent(new CustomEvent('gameLibVinculosChanged', {
+            detail: { origem: 'perfil-pendentes', id, status },
+          }));
           if (onResolved) onResolved();
         } catch (err) {
+          if (err.response && err.response.status === 409) {
+            await carregar();
+            window.dispatchEvent(new CustomEvent('gameLibVinculosChanged', {
+              detail: { origem: 'perfil-pendentes', id, status },
+            }));
+            if (onResolved) onResolved();
+          }
           // idem — a pessoa vê o card continuar ali e pode tentar de novo
         } finally {
           setProcessando(null);
@@ -4396,6 +4669,18 @@
       useEffect(() => {
         setLoading(true);
         Promise.all([carregarPerfil(), carregarBiblioteca()]).finally(() => setLoading(false));
+      }, [carregarPerfil, carregarBiblioteca]);
+
+      useEffect(() => {
+        const handleVinculosChanged = (e) => {
+          const detail = e && e.detail;
+          if (detail && detail.origem === 'menu') {
+            carregarPerfil();
+            carregarBiblioteca();
+          }
+        };
+        window.addEventListener('gameLibVinculosChanged', handleVinculosChanged);
+        return () => window.removeEventListener('gameLibVinculosChanged', handleVinculosChanged);
       }, [carregarPerfil, carregarBiblioteca]);
 
       useEffect(() => {

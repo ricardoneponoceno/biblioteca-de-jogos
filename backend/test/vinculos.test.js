@@ -225,3 +225,47 @@ test('GET /vinculos/pendentes devolve só onde sou destinatário e status penden
   assert.equal(lista[0].solicitante_id, c.id);
   assert.equal(lista[0].destinatario_id, a.id);
 });
+
+test('GET /vinculos/pendentes contabiliza amizade e familiar, expõe dados do solicitante e decrementa ao resolver', async () => {
+  const dest = await app.criarUsuario('dest_badge');
+  const amigo = await app.criarUsuario('amigo_badge');
+  const familiar = await app.criarUsuario('fam_badge');
+
+  await patch('/perfil', {
+    token: amigo.token,
+    body: { avatar_url: 'https://example.com/amigo.png' },
+  });
+
+  const pedAmizade = await (
+    await post('/vinculos', { token: amigo.token, body: { destinatario_id: dest.id, tipo: 'amizade' } })
+  ).json();
+
+  let lista = await (await get('/vinculos/pendentes', { token: dest.token })).json();
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].tipo, 'amizade');
+  assert.equal(lista[0].solicitante_username, amigo.username);
+  assert.equal(lista[0].solicitante_avatar_url, 'https://example.com/amigo.png');
+
+  const pedFamiliar = await (
+    await post('/vinculos', { token: familiar.token, body: { destinatario_id: dest.id, tipo: 'familiar' } })
+  ).json();
+
+  lista = await (await get('/vinculos/pendentes', { token: dest.token })).json();
+  assert.equal(lista.length, 2);
+  assert.deepEqual(
+    lista.map((p) => ({ tipo: p.tipo, username: p.solicitante_username })),
+    [
+      { tipo: 'amizade', username: amigo.username },
+      { tipo: 'familiar', username: familiar.username },
+    ]
+  );
+
+  await patch(`/vinculos/${pedAmizade.id}`, { token: dest.token, body: { status: 'aceito' } });
+  lista = await (await get('/vinculos/pendentes', { token: dest.token })).json();
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].id, pedFamiliar.id);
+
+  await patch(`/vinculos/${pedFamiliar.id}`, { token: dest.token, body: { status: 'recusado' } });
+  lista = await (await get('/vinculos/pendentes', { token: dest.token })).json();
+  assert.equal(lista.length, 0);
+});
