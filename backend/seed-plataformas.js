@@ -11,7 +11,7 @@ const bcrypt = require('bcryptjs');
 const db = require('./db');
 
 const PLATAFORMAS = [
-  'Steam', 'Epic', 'GOG', 'EA App', 'Ubisoft', 'Amazon Games', 'Mídia física',
+  'Steam', 'Epic', 'GOG', 'EA App', 'Ubisoft', 'Amazon Games', 'PC', 'Mídia física',
   'Master System', 'Mega Drive', 'Sega Saturn', 'Dreamcast', 'Game Gear',
   'NES', 'SNES', 'Nintendo 64', 'GameCube', 'Wii', 'Wii U', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online',
   'Game Boy / GBC', 'Game Boy Advance', 'Nintendo DS', 'Nintendo 3DS',

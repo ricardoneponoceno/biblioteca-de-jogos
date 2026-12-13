@@ -18,6 +18,7 @@ after(async () => {
 });
 
 const get = (path, opts) => authedFetch(app.baseUrl, path, { method: 'GET', ...opts });
+const post = (path, opts) => authedFetch(app.baseUrl, path, { method: 'POST', ...opts });
 const put = (path, opts) => authedFetch(app.baseUrl, path, { method: 'PUT', ...opts });
 const del = (path, opts) => authedFetch(app.baseUrl, path, { method: 'DELETE', ...opts });
 
@@ -209,4 +210,53 @@ test('Migration 0013 expõe serviços online em GET /plataformas e permite regis
   assert.equal(lista[0].sem_posse, true);
   assert.equal(lista[0].plataforma_nome, 'Nintendo Switch Online');
   assert.equal(lista[0].log_plataforma_nome, 'Nintendo Switch Online');
+});
+
+test('Migration 0015 expõe "PC" em GET /plataformas e permite posse física e log sem posse', async () => {
+  const platRes = await get('/plataformas');
+  assert.equal(platRes.status, 200);
+  const plataformas = await platRes.json();
+  const pc = plataformas.find((p) => p.nome === 'PC');
+  assert.ok(pc, 'GET /plataformas deve conter "PC"');
+
+  const eu = await app.criarUsuario('log_pc_15');
+  const jogoFisico = await app.criarJogo('The Sims 2 (CD-ROM)');
+  const jogoAntigo = await app.criarJogo('Need for Speed Underground 2');
+
+  // Posse em PC com mídia física (ex: CD/DVD-ROM)
+  const posseRes = await post('/posses', {
+    token: eu.token,
+    body: {
+      jogo_id: jogoFisico,
+      plataforma_id: pc.id,
+      midia_fisica: true,
+    },
+  });
+  assert.equal(posseRes.status, 201);
+
+  // Log sem posse em PC (ex: jogo antigo / origem não lembrada / Torrent)
+  const putRes = await put(`/logs-jogo/${jogoAntigo}`, {
+    token: eu.token,
+    body: {
+      status: 'concluido',
+      plataforma_id: pc.id,
+      nota: 9.0,
+    },
+  });
+  assert.equal(putRes.status, 200);
+
+  const lista = await (await get('/biblioteca', { token: eu.token })).json();
+  assert.equal(lista.length, 2);
+
+  const itemFisico = lista.find((j) => j.jogo_id === jogoFisico);
+  assert.ok(itemFisico);
+  assert.equal(itemFisico.sem_posse, false);
+  assert.equal(itemFisico.plataforma_nome, 'PC');
+  assert.equal(itemFisico.midia_fisica, true);
+
+  const itemAntigo = lista.find((j) => j.jogo_id === jogoAntigo);
+  assert.ok(itemAntigo);
+  assert.equal(itemAntigo.sem_posse, true);
+  assert.equal(itemAntigo.plataforma_nome, 'PC');
+  assert.equal(itemAntigo.log_plataforma_nome, 'PC');
 });
