@@ -4310,17 +4310,20 @@
       const btnClasse = "px-4 py-2 text-sm font-semibold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
       let conteudo;
       if (!vinculo || vinculo.status === 'recusado') {
-        conteudo = <button disabled={enviando} onClick={pedir} className={`${btnClasse} bg-zl-brand hover:bg-zl-brand-hover text-white`}>Adicionar {rotulo}</button>;
+        conteudo = <button type="button" disabled={enviando} onClick={pedir} className={`${btnClasse} bg-zl-brand hover:bg-zl-brand-hover text-white`}>Adicionar {rotulo}</button>;
       } else if (vinculo.status === 'pendente' && vinculo.solicitante_id === meuId) {
-        // Mesmo padrão do estado "aceito" (botão + dropdown), sem o check —
-        // eu que pedi, ainda esperando resposta do outro lado.
+        // Solicitação enviada por mim — destaque âmbar alinhado à busca de
+        // usuários, diferenciando claramente do vínculo já aceito (#46).
         conteudo = (
           <div className="relative" ref={menuRef}>
             <button
+              type="button"
+              aria-expanded={aberto}
+              aria-haspopup="menu"
               onClick={() => setAberto((a) => !a)}
-              className={`${btnClasse} bg-zl-surface hover:bg-white/10 border border-white/15 text-zl-text flex items-center gap-1.5`}
+              className={`${btnClasse} bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 flex items-center gap-1.5`}
             >
-              {rotulo === 'amigo' ? 'Amigos' : 'Família'}
+              {rotulo === 'amigo' ? 'Amizade solicitada' : 'Família solicitada'}
               <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
               </svg>
@@ -4328,26 +4331,30 @@
             {aberto && (
               <div className="absolute left-0 mt-1 w-52 bg-zl-surface border border-white/10 rounded-lg shadow-2xl p-1.5 z-50">
                 <button
+                  type="button"
                   disabled={enviando}
                   onClick={() => { setAberto(false); recusarOuCancelar(); }}
                   className="w-full text-left text-sm text-red-400 hover:text-red-300 hover:bg-white/10 px-3 py-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Cancelar
+                  Cancelar solicitação
                 </button>
               </div>
             )}
           </div>
         );
       } else if (vinculo.status === 'pendente') {
-        // Mesmo padrão do estado "aceito" (botão + dropdown), sem o check —
-        // o vínculo ainda não foi aceito, só pedido pra mim.
+        // Solicitação recebida aguardando minha resposta — destaque azul
+        // alinhado à busca de usuários (#46).
         conteudo = (
           <div className="relative" ref={menuRef}>
             <button
+              type="button"
+              aria-expanded={aberto}
+              aria-haspopup="menu"
               onClick={() => setAberto((a) => !a)}
-              className={`${btnClasse} bg-zl-surface hover:bg-white/10 border border-white/15 text-zl-text flex items-center gap-1.5`}
+              className={`${btnClasse} bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-300 flex items-center gap-1.5`}
             >
-              {rotulo === 'amigo' ? 'Amigos' : 'Família'}
+              {rotulo === 'amigo' ? 'Responder amizade' : 'Responder família'}
               <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
               </svg>
@@ -4355,6 +4362,7 @@
             {aberto && (
               <div className="absolute left-0 mt-1 w-52 bg-zl-surface border border-white/10 rounded-lg shadow-2xl p-1.5 z-50 flex flex-col gap-1">
                 <button
+                  type="button"
                   disabled={enviando}
                   onClick={() => { setAberto(false); aceitar(); }}
                   className="w-full text-left text-sm text-zl-accent hover:bg-white/10 px-3 py-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4362,6 +4370,7 @@
                   Aceitar
                 </button>
                 <button
+                  type="button"
                   disabled={enviando}
                   onClick={() => { setAberto(false); recusarOuCancelar(); }}
                   className="w-full text-left text-sm text-red-400 hover:text-red-300 hover:bg-white/10 px-3 py-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4376,6 +4385,9 @@
         conteudo = (
           <div className="relative" ref={menuRef}>
             <button
+              type="button"
+              aria-expanded={aberto}
+              aria-haspopup="menu"
               onClick={() => setAberto((a) => !a)}
               className={`${btnClasse} bg-zl-surface hover:bg-white/10 border border-white/15 text-zl-text flex items-center gap-1.5`}
             >
@@ -4387,6 +4399,7 @@
             {aberto && (
               <div className="absolute left-0 mt-1 w-52 bg-zl-surface border border-white/10 rounded-lg shadow-2xl p-1.5 z-50">
                 <button
+                  type="button"
                   disabled={enviando}
                   onClick={desfazer}
                   className="w-full text-left text-sm text-red-400 hover:text-red-300 hover:bg-white/10 px-3 py-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
