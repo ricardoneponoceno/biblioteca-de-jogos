@@ -98,7 +98,21 @@
       --zl-text-muted: #475569;
       --zl-border: rgba(15, 23, 42, 0.12);
     }
-    body { font-family: 'Inter', sans-serif; background-color: var(--zl-bg); color: var(--zl-text); margin: 0; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--zl-bg);
+      color: var(--zl-text);
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    #root {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: column;
+    }
     .zl-wordmark { font-family: 'Plus Jakarta Sans', 'Outfit', system-ui, -apple-system, sans-serif; font-weight: 800; letter-spacing: -0.025em; }
     .modal-backdrop { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(10, 8, 16, 0.82); backdrop-filter: blur(4px); display: flex; justify-content: center; align-items: center; z-index: 50; }
     .genre-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; align-content: flex-start; }
@@ -109,10 +123,17 @@
     ::-webkit-scrollbar-thumb:hover { background: var(--zl-brand); }
     
     #townsquare-root {
-        max-width: 460px;
-        margin-inline: auto;
+        width: 100%;
+        max-width: none;
+        margin-inline: 0;
+        margin-top: auto;
         position: relative;
         z-index: 40;
+        flex-shrink: 0;
+        border-top: 1px solid var(--zl-border);
+    }
+    #townsquare-root .townsquare__stage {
+        border-radius: 0;
     }
   </style>
 </head>
@@ -2973,7 +2994,7 @@
       const temMidiaFisica = biblioteca.some(item => !item.sem_posse && !!item.midia_fisica);
 
       return (
-        <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
+        <div className={`container mx-auto px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 ${!usuarioUsername ? 'flex-1 flex flex-col pb-8' : 'pb-12'}`}>
           {usuarioUsername && (
             <header className="flex flex-col gap-4 mb-8">
               <div className="flex flex-wrap sm:flex-nowrap justify-between items-center gap-3">
@@ -3047,7 +3068,7 @@
           )}
 
           {!usuarioUsername ? (
-            <div className="flex flex-col items-center justify-center mt-20 text-center text-zl-muted">
+            <div className="flex-1 flex flex-col items-center justify-center py-12 text-center text-zl-muted">
               <h1 className="mb-4">
                 <ZeraLoggLogo iconHeight={42} sizeClass="text-3xl sm:text-4xl" />
               </h1>
@@ -4744,7 +4765,7 @@
       }
 
       return (
-        <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
+        <div className="container mx-auto px-4 pt-4 pb-12 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
           {/* Mesmo cabeçalho da index (marca ZeraLogg + menu de conta à direita) — sem
               o menu, navegar pro perfil de outra pessoa deixava a conta "sem
               dono" na tela, sem acesso a Sair/próprio perfil até voltar pra
@@ -5035,7 +5056,7 @@
 
       if (!usuarioUsername) {
         return (
-          <div className="container mx-auto p-4 sm:p-6 lg:p-8 pb-[300px]">
+          <div className="container mx-auto px-4 pt-4 pb-8 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 flex-1 flex flex-col">
             <header className="flex justify-between items-center mb-8">
               <h1>
                 <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
@@ -5044,7 +5065,7 @@
               </h1>
               <button onClick={() => setIsAuthModalOpen(true)} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg text-sm transition-colors">Entrar</button>
             </header>
-            <div className="flex flex-col items-center justify-center text-center mt-16 text-zl-muted">
+            <div className="flex-1 flex flex-col items-center justify-center text-center py-12 text-zl-muted">
               <p className="text-lg mb-4 max-w-md">Faça login para visualizar os comentários da comunidade sobre este jogo.</p>
               <button onClick={() => setIsAuthModalOpen(true)} className="px-6 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-lg transition-colors">Entrar</button>
             </div>
@@ -5081,7 +5102,7 @@
       const comentariosOcultosPorSpoiler = !isAdmin && !spoilerLiberado && precisaAlertaSpoiler(meuLog, comentarios);
 
       return (
-        <div className="container mx-auto max-w-4xl p-4 sm:p-6 lg:p-8 pb-[300px]">
+        <div className="container mx-auto max-w-4xl px-4 pt-4 pb-12 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
           <header className="flex flex-wrap sm:flex-nowrap justify-between items-center gap-3 mb-6">
             <h1 className="order-1">
               <a href="/" className="hover:opacity-90 transition-opacity inline-flex items-center" aria-label="ZeraLogg">
@@ -5282,7 +5303,7 @@
   <!-- ========================================================================= -->
   <!-- 3. TOWNSQUARE OFICIAL (https://townsquare.cauenapier.com)                 -->
   <!-- ========================================================================= -->
-  <div id="townsquare-root" style="max-width:460px;margin-inline:auto"></div>
+  <div id="townsquare-root"></div>
   <script type="module" async>
     import { mountTownSquare } from "https://townsquare.cauenapier.com/townsquare.mjs";
 
