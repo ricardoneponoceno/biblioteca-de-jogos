@@ -154,7 +154,7 @@
       ? API_BASE_URL 
       : (isLocalNetwork ? `${window.location.protocol}//${hostname}:3000` : 'https://api.laricks.com.br');
     
-    const PLATAFORMAS = ['Amazon Games', 'Arcade', 'Dreamcast', 'EA App', 'EPIC', 'EPIC Larissa', 'EPIC Ricardo', 'Game Boy / GBC', 'Game Boy Advance', 'Game Gear', 'GameCube', 'GOG', 'Master System', 'Mega Drive', 'Mídia física', 'NES', 'Nintendo 3DS', 'Nintendo 3ds', 'Nintendo 64', 'Nintendo DS', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online', 'PC', 'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PS Vita', 'PSP', 'Sega Saturn', 'SNES', 'Steam', 'Ubisoft', 'Wii', 'Wii U', 'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S'];
+    const PLATAFORMAS = ['Amazon Games', 'Arcade', 'Dreamcast', 'EA App', 'EPIC', 'Game Boy / GBC', 'Game Boy Advance', 'Game Gear', 'GameCube', 'GOG', 'Master System', 'Mega Drive', 'Mídia física', 'NES', 'Nintendo 3DS', 'Nintendo 64', 'Nintendo DS', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online', 'Nintendo Wii', 'Nintendo Wii U', 'PC', 'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PS Vita', 'PSP', 'Sega Saturn', 'SNES', 'Steam', 'Ubisoft', 'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S'];
 
     // Issue #5: Opções de status estilo Yamtrack (alinhadas à paleta ZeraLogg)
     const STATUS_LOG_OPCOES = [
@@ -984,8 +984,9 @@
       );
     }
 
-    function GameFormModal({ jogo, onSave, onCancel, apiConfig, allGeneros, tituloInicial, plataformaInicial, capaInicial, identificadorExternoInicial }) {
+    function GameFormModal({ jogo, onSave, onCancel, apiConfig, allGeneros, plataformas, tituloInicial, plataformaInicial, capaInicial, identificadorExternoInicial }) {
       const emptyForm = { titulo: '', plataforma: '', lancamento: '', gameplay_horas: '', metacritic: '', capa: '', generos: [], rawg_id: null, hltb_id: null };
+      const plataformasOpcoes = plataformas && plataformas.length > 0 ? plataformas.map(p => p.nome) : PLATAFORMAS;
       const [formData, setFormData] = useState(emptyForm);
       const titleInputRef = useRef(null);
 
@@ -1293,10 +1294,10 @@
                     <label className="block text-sm font-semibold text-zl-muted">Plataforma</label>
                     <select name="plataforma" value={formData.plataforma} onChange={handleChange} required className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
                       <option value="" disabled>Selecione...</option>
-                      {formData.plataforma && !PLATAFORMAS.includes(formData.plataforma) && (
+                      {formData.plataforma && !plataformasOpcoes.includes(formData.plataforma) && (
                         <option value={formData.plataforma}>{formData.plataforma}</option>
                       )}
-                      {PLATAFORMAS.map(p => <option key={p} value={p}>{p}</option>)}
+                      {plataformasOpcoes.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   </div>
                   <div className="space-y-2">
@@ -2985,6 +2986,7 @@
       const plataformasComJogo = Array.from(new Set(
         biblioteca.flatMap(item => [item.plataforma_nome, item.log_plataforma_nome, ...(item.donos || []).map(d => d.plataforma_nome)])
       )).filter(Boolean).sort();
+      const plataformasCatalogo = plataformas.length > 0 ? plataformas.map(p => p.nome) : PLATAFORMAS;
 
       // Esconde o botão de "só duplicados" (#21) pra quem não tem vínculo
       // familiar nenhum: sem isso o filtro existe mas nunca devolve nada, o
@@ -3084,7 +3086,7 @@
                   <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                     <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar jogos..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
                     <select name="plataforma" value={filters.plataforma} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
-                      <option value="">Plataformas</option>{(modo === 'catalogo' ? PLATAFORMAS : plataformasComJogo).map(p => <option key={p} value={p}>{p}</option>)}
+                      <option value="">Plataformas</option>{(modo === 'catalogo' ? plataformasCatalogo : plataformasComJogo).map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                     <select name="genero" value={filters.genero} onChange={handleFilterChange} className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand">
                       <option value="">Gêneros</option>{allGeneros.map(g => <option key={g.id} value={g.name}>{g.name}</option>)}
@@ -3192,6 +3194,7 @@
               onCancel={()=>{setIsModalOpen(false);setEditingGame(null);setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');}}
               apiConfig={apiConfig}
               allGeneros={allGeneros}
+              plataformas={plataformas}
             />
           )}
           {editingLogGame && (
@@ -5259,6 +5262,7 @@
               onCancel={() => setEditandoJogoCatalogo(false)}
               apiConfig={apiConfig}
               allGeneros={allGeneros}
+              plataformas={plataformas}
             />
           )}
 

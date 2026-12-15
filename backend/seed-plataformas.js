@@ -13,7 +13,7 @@ const db = require('./db');
 const PLATAFORMAS = [
   'Steam', 'Epic', 'GOG', 'EA App', 'Ubisoft', 'Amazon Games', 'PC', 'Mídia física',
   'Master System', 'Mega Drive', 'Sega Saturn', 'Dreamcast', 'Game Gear',
-  'NES', 'SNES', 'Nintendo 64', 'GameCube', 'Wii', 'Wii U', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online',
+  'NES', 'SNES', 'Nintendo 64', 'GameCube', 'Nintendo Wii', 'Nintendo Wii U', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online',
   'Game Boy / GBC', 'Game Boy Advance', 'Nintendo DS', 'Nintendo 3DS',
   'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PSP', 'PS Vita',
   'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S',

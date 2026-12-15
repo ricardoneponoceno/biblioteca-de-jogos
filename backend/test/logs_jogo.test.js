@@ -3,6 +3,8 @@
 // familiares e jogos sem posse como Master System) e GET /usuarios/:username/biblioteca
 // sem inflar contadores.jogos do perfil.
 
+const fs = require('fs');
+const path = require('path');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { startTestApp, authedFetch } = require('../test-support/testapp');
@@ -259,4 +261,98 @@ test('Migration 0015 expõe "PC" em GET /plataformas e permite posse física e l
   assert.equal(itemAntigo.sem_posse, true);
   assert.equal(itemAntigo.plataforma_nome, 'PC');
   assert.equal(itemAntigo.log_plataforma_nome, 'PC');
+});
+
+test('Migration 0016 padroniza Nintendo 3DS, Nintendo Wii e Nintendo Wii U em GET /plataformas', async () => {
+  const platRes = await get('/plataformas');
+  assert.equal(platRes.status, 200);
+  const plataformas = await platRes.json();
+  const nomes = new Set(plataformas.map((p) => p.nome));
+
+  for (const esperado of ['Nintendo 3DS', 'Nintendo Wii', 'Nintendo Wii U']) {
+    assert.ok(nomes.has(esperado), `GET /plataformas deve conter "${esperado}"`);
+  }
+  for (const removido of ['Wii', 'Wii U', 'Nintendo 3ds', 'EPIC Ricardo', 'EPIC Larissa']) {
+    assert.ok(!nomes.has(removido), `GET /plataformas não deve conter "${removido}"`);
+  }
+});
+
+test('Migration 0016 consolida cenário legado de produção preservando vínculos e é idempotente', async () => {
+  const sql0016 = fs.readFileSync(
+    path.join(__dirname, '..', 'db', 'migrations', '0016_padronizar_plataformas.sql'),
+    'utf8'
+  );
+
+  // Simula cenário legado de produção: 'Nintendo 3ds' com posses/logs + 'Nintendo 3DS' vazio
+  const n3dsLowerId = await app.criarPlataforma('Nintendo 3ds');
+  const u = await app.criarUsuario('migr_0016_user');
+  const j3ds = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Zelda ALBW (0016)', 'Nintendo 3ds') RETURNING id"
+    )
+  ).rows[0].id;
+  const jEpicRic = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Alan Wake (0016)', 'EPIC Ricardo') RETURNING id"
+    )
+  ).rows[0].id;
+  const jEpicLar = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Overcooked (0016)', 'EPIC Larissa') RETURNING id"
+    )
+  ).rows[0].id;
+  const jEpicTypo = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Trek to Yomi (0016)', 'EPIC RIcardo') RETURNING id"
+    )
+  ).rows[0].id;
+  const jWii = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Skyward Sword (0016)', 'Wii') RETURNING id"
+    )
+  ).rows[0].id;
+  const jWiiU = (
+    await app.pool.query(
+      "INSERT INTO jogos (titulo, plataforma) VALUES ('Xenoblade X (0016)', 'Wii U') RETURNING id"
+    )
+  ).rows[0].id;
+
+  await app.criarPosse(u.id, j3ds, n3dsLowerId);
+  await app.pool.query(
+    "INSERT INTO logs_jogo (usuario_id, jogo_id, plataforma_id, status) VALUES ($1, $2, $3, 'concluido')",
+    [u.id, j3ds, n3dsLowerId]
+  );
+
+  // Reaplica 0016 duas vezes para validar consolidação e idempotência
+  await app.pool.query(sql0016);
+  await app.pool.query(sql0016);
+
+  // 'Nintendo 3ds' deve ter sido renomeado para 'Nintendo 3DS' preservando o mesmo ID
+  const plat3ds = await app.pool.query(
+    "SELECT id, nome FROM plataformas WHERE lower(nome) = 'nintendo 3ds'"
+  );
+  assert.equal(plat3ds.rows.length, 1);
+  assert.equal(plat3ds.rows[0].id, n3dsLowerId);
+  assert.equal(plat3ds.rows[0].nome, 'Nintendo 3DS');
+
+  // Posse e log do jogo de 3DS devem seguir íntegros sob 'Nintendo 3DS'
+  const bibRes = await get('/biblioteca', { token: u.token });
+  assert.equal(bibRes.status, 200);
+  const bib = await bibRes.json();
+  assert.equal(bib.length, 1);
+  assert.equal(bib[0].plataforma_nome, 'Nintendo 3DS');
+  assert.equal(bib[0].log_plataforma_nome, 'Nintendo 3DS');
+
+  // Coluna legada jogos.plataforma normalizada
+  const jogosAtualizados = await app.pool.query(
+    'SELECT id, plataforma FROM jogos WHERE id = ANY($1::int[])',
+    [[j3ds, jEpicRic, jEpicLar, jEpicTypo, jWii, jWiiU]]
+  );
+  const porId = Object.fromEntries(jogosAtualizados.rows.map((r) => [r.id, r.plataforma]));
+  assert.equal(porId[j3ds], 'Nintendo 3DS');
+  assert.equal(porId[jEpicRic], 'EPIC');
+  assert.equal(porId[jEpicLar], 'EPIC');
+  assert.equal(porId[jEpicTypo], 'EPIC');
+  assert.equal(porId[jWii], 'Nintendo Wii');
+  assert.equal(porId[jWiiU], 'Nintendo Wii U');
 });
