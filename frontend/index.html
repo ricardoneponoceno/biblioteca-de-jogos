@@ -2695,6 +2695,8 @@
       const [catalogo, setCatalogo] = useState([]);
       const [totalCatalogo, setTotalCatalogo] = useState(0);
       const [pendentes, setPendentes] = useState([]);
+      const [totalPendentes, setTotalPendentes] = useState(0);
+      const reqPendentesSeqRef = useRef(0);
       const [resolvendoPendente, setResolvendoPendente] = useState(null);
       // pendente que está esperando o cadastro de um jogo novo terminar (fluxo
       // "não encontrei" da resolução) pra poder ser resolvido com o jogo_id
@@ -2729,6 +2731,9 @@
       const handleAuthSuccess = () => {
         const payload = decodeJwt(localStorage.getItem('gameLibToken'));
         const admin = !!(payload && payload.is_admin);
+        reqPendentesSeqRef.current += 1;
+        setPendentes([]);
+        setTotalPendentes(0);
         setIsAdmin(admin);
         setModo(admin ? 'catalogo' : 'biblioteca');
         setFilters(filtrosVazios);
@@ -2740,6 +2745,9 @@
         localStorage.removeItem('gameLibToken');
         localStorage.removeItem('gameLibUsername');
         localStorage.removeItem('gameLibAvatarUrl');
+        reqPendentesSeqRef.current += 1;
+        setPendentes([]);
+        setTotalPendentes(0);
         setIsAdmin(false);
         setModo('biblioteca');
         setFilters(filtrosVazios);
@@ -2809,6 +2817,28 @@
 
       useEffect(() => { const h = setTimeout(() => fetchCatalogo(), 500); return () => clearTimeout(h); }, [filters, fetchCatalogo]);
 
+      // Issue #48: verifica em segundo plano se existem pendentes não resolvidos
+      // para condicionar a exibição do botão "Ver pendentes de importação"
+      // (inicia em 0 para não piscar e permanece silencioso em falhas transitórias).
+      const fetchTotalPendentes = useCallback(async () => {
+        if (!usuarioUsername || !apiConfig.steamImportEnabled) {
+          reqPendentesSeqRef.current += 1;
+          setTotalPendentes(0);
+          return;
+        }
+        if (!BACKEND_URL) return;
+        const seq = ++reqPendentesSeqRef.current;
+        try {
+          const res = await axios.get(`${BACKEND_URL}/importacoes-pendentes`);
+          if (seq !== reqPendentesSeqRef.current) return;
+          setTotalPendentes(Array.isArray(res.data) ? res.data.length : 0);
+        } catch (err) {
+          // silencioso — não bloqueia a página nem exibe o botão sem confirmação
+        }
+      }, [usuarioUsername, apiConfig.steamImportEnabled]);
+
+      useEffect(() => { fetchTotalPendentes(); }, [fetchTotalPendentes]);
+
       // Fase 4f: lista os pendentes do usuário — GET /importacoes-pendentes já
       // filtra pelo dono e por jogo_id IS NULL (só o que ainda não foi resolvido).
       const fetchPendentes = useCallback(async (bg = false) => {
@@ -2816,8 +2846,13 @@
         try {
           if (!BACKEND_URL) return;
           if (!bg) setLoading(true);
+          const seq = ++reqPendentesSeqRef.current;
           const res = await axios.get(`${BACKEND_URL}/importacoes-pendentes`);
-          setPendentes(res.data); setError(null);
+          if (seq !== reqPendentesSeqRef.current) return;
+          const lista = Array.isArray(res.data) ? res.data : [];
+          setPendentes(lista);
+          setTotalPendentes(lista.length);
+          setError(null);
         } catch (err) { setError("Falha ao carregar importações pendentes."); } finally { if (!bg) setLoading(false); }
       }, [modo]);
 
@@ -2833,7 +2868,18 @@
       // posse). Reabrir depois é só rodar a sincronização de novo.
       const irParaModo = async (m) => {
         if (modo === 'importacao' && m !== 'importacao') {
-          try { await axios.delete(`${BACKEND_URL}/importacoes-pendentes`); } catch (err) { /* não bloqueia a saída por causa disso */ }
+          let limpo = false;
+          try {
+            await axios.delete(`${BACKEND_URL}/importacoes-pendentes`);
+            limpo = true;
+          } catch (err) { /* não bloqueia a saída por causa disso */ }
+          if (limpo) {
+            reqPendentesSeqRef.current += 1;
+            setPendentes([]);
+            setTotalPendentes(0);
+          } else {
+            fetchTotalPendentes();
+          }
         }
         setModo(m);
         setFilters(filtrosVazios);
@@ -3045,7 +3091,7 @@
                           Importar da Steam
                         </button>
                       )}
-                      {modo === 'catalogo' && apiConfig.steamImportEnabled && (
+                      {modo === 'catalogo' && apiConfig.steamImportEnabled && totalPendentes > 0 && (
                         <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
                           Ver pendentes de importação
                         </button>
@@ -3060,7 +3106,7 @@
                     <React.Fragment>
                       {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
                       {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
-                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
+                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && totalPendentes > 0 && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
                       {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
                     </React.Fragment>
                   )}
@@ -3232,6 +3278,10 @@
               onImportado={(dados) => {
                 if (!isAdmin && dados && dados.adicionados_automaticamente > 0) {
                   fetchBiblioteca(true);
+                }
+                if (dados && typeof dados.novos_pendentes !== 'undefined') {
+                  reqPendentesSeqRef.current += 1;
+                  setTotalPendentes(Number(dados.novos_pendentes || 0));
                 }
                 if (modo === 'importacao') {
                   fetchPendentes(true);
