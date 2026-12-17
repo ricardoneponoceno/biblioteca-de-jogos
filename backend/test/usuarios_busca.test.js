@@ -27,9 +27,11 @@ test('GET /usuarios sem q exclui o próprio usuário, retorna avatar_url/total_j
   const eu = await app.criarUsuario('busca_eu_1');
   const outro = await app.criarUsuario('busca_outro_1');
   const plat = await app.criarPlataforma('Steam-busca-1');
+  const plat2 = await app.criarPlataforma('GOG-busca-1');
   const j1 = await app.criarJogo('Jogo Busca 1A');
   const j2 = await app.criarJogo('Jogo Busca 1B');
   await app.criarPosse(outro.id, j1, plat);
+  await app.criarPosse(outro.id, j1, plat2); // mesmo jogo em 2 plataformas -> ainda conta 1
   await app.criarPosse(outro.id, j2, plat);
 
   const avatarUrl = 'https://example.com/busca-outro-1.png';

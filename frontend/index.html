@@ -156,6 +156,158 @@
     
     const PLATAFORMAS = ['Amazon Games', 'Arcade', 'Dreamcast', 'EA App', 'EPIC', 'Game Boy / GBC', 'Game Boy Advance', 'Game Gear', 'GameCube', 'GOG', 'Master System', 'Mega Drive', 'Mídia física', 'NES', 'Nintendo 3DS', 'Nintendo 64', 'Nintendo DS', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online', 'Nintendo Wii', 'Nintendo Wii U', 'PC', 'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PS Vita', 'PSP', 'Sega Saturn', 'SNES', 'Steam', 'Ubisoft', 'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S'];
 
+    // Agrupamento usado no seletor híbrido de múltiplas plataformas (Opção A).
+    // Qualquer plataforma nova do banco que não conste aqui cai em "Outros".
+    const GRUPOS_PLATAFORMAS = [
+      { id: 'pc', label: 'PC e Lojas', itens: ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'EA App', 'Ubisoft', 'PC'] },
+      { id: 'subs', label: 'Assinaturas', itens: ['Xbox Game Pass', 'PlayStation Plus', 'Nintendo Switch Online'] },
+      { id: 'nintendo', label: 'Nintendo', itens: ['Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Wii U', 'Nintendo Wii', 'GameCube', 'Nintendo 64', 'SNES', 'NES', 'Nintendo 3DS', 'Nintendo DS', 'Game Boy Advance', 'Game Boy / GBC'] },
+      { id: 'playstation', label: 'PlayStation', itens: ['PlayStation 5', 'PlayStation 4', 'PlayStation 3', 'PlayStation 2', 'PlayStation', 'PS Vita', 'PSP'] },
+      { id: 'xbox', label: 'Xbox', itens: ['Xbox Series X/S', 'Xbox One', 'Xbox 360', 'Xbox'] },
+      { id: 'sega', label: 'Sega', itens: ['Dreamcast', 'Sega Saturn', 'Mega Drive', 'Master System', 'Game Gear'] },
+      { id: 'outros', label: 'Outros', itens: ['Arcade', 'Mídia física'] },
+    ];
+
+    const PLATAFORMAS_POPULARES_PADRAO = ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'Nintendo Switch', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X/S', 'PC'];
+
+    function normalizarDataInput(valor) {
+      if (!valor) return '';
+      return String(valor).split('T')[0];
+    }
+
+    function formatarDataBr(valor) {
+      const iso = normalizarDataInput(valor);
+      if (!iso || iso.length < 10) return '';
+      const partes = iso.split('-');
+      if (partes.length !== 3) return iso;
+      return `${partes[2]}/${partes[1]}/${partes[0]}`;
+    }
+
+    function obterMinhasPossesDoJogo(jogo) {
+      if (!jogo || jogo.sem_posse) return [];
+      if (Array.isArray(jogo.minhas_posses)) return jogo.minhas_posses;
+      if (jogo.posse_id && !jogo.origem_username && jogo.plataforma_id) {
+        return [{
+          posse_id: jogo.posse_id,
+          plataforma_id: jogo.plataforma_id,
+          plataforma_nome: jogo.plataforma_nome || jogo.plataforma || '',
+          midia_fisica: !!jogo.midia_fisica,
+          data_aquisicao: jogo.data_aquisicao || null,
+        }];
+      }
+      return [];
+    }
+
+    function obterPlataformasExibicaoCard(jogo) {
+      if (!jogo || jogo.sem_posse) return [];
+      if (Array.isArray(jogo.minhas_posses) && jogo.minhas_posses.length > 0) {
+        return jogo.minhas_posses.map((p) => ({
+          plataforma_id: p.plataforma_id,
+          plataforma_nome: p.plataforma_nome,
+          midia_fisica: !!p.midia_fisica,
+        }));
+      }
+      if (Array.isArray(jogo.plataformas) && jogo.plataformas.length > 0) {
+        return jogo.plataformas.map((p) => ({
+          plataforma_id: p.plataforma_id,
+          plataforma_nome: p.plataforma_nome,
+          midia_fisica: !!p.midia_fisica,
+        }));
+      }
+      if (Array.isArray(jogo.donos) && jogo.donos.length > 0) {
+        const mapa = {};
+        jogo.donos.forEach((d) => {
+          if (!d || !d.plataforma_nome) return;
+          if (!mapa[d.plataforma_nome]) {
+            mapa[d.plataforma_nome] = {
+              plataforma_id: d.plataforma_id || null,
+              plataforma_nome: d.plataforma_nome,
+              midia_fisica: !!d.midia_fisica,
+            };
+          } else if (d.midia_fisica) {
+            mapa[d.plataforma_nome].midia_fisica = true;
+          }
+        });
+        return Object.keys(mapa)
+          .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+          .map((nome) => mapa[nome]);
+      }
+      const fallbackNome = jogo.plataforma_nome || jogo.plataforma;
+      if (fallbackNome) {
+        return [{
+          plataforma_id: jogo.plataforma_id || null,
+          plataforma_nome: fallbackNome,
+          midia_fisica: !!jogo.midia_fisica,
+        }];
+      }
+      return [];
+    }
+
+    function copiaCasaFiltroPlataformaEMidia(copia, filtroPlataforma, filtroMidia) {
+      if (!copia) return false;
+      if (filtroPlataforma && copia.plataforma_nome !== filtroPlataforma) return false;
+      if (filtroMidia === 'fisica' && !copia.midia_fisica) return false;
+      if (filtroMidia === 'digital' && !!copia.midia_fisica) return false;
+      return true;
+    }
+
+    // Quando plataforma e mídia estão ambos ativos, exige que a MESMA cópia
+    // satisfaça os dois critérios (ex.: Switch Física + Steam Digital não casa
+    // com Steam + Física).
+    function itemCasaFiltroPlataformaEMidia(item, filtroPlataforma, filtroMidia) {
+      if (!filtroPlataforma && !filtroMidia) return true;
+      if (!item) return false;
+      if (item.sem_posse) {
+        if (filtroMidia) return false;
+        return item.plataforma_nome === filtroPlataforma || item.log_plataforma_nome === filtroPlataforma;
+      }
+      if (Array.isArray(item.donos) && item.donos.length > 0) {
+        const casouCopia = item.donos.some((d) => copiaCasaFiltroPlataformaEMidia(d, filtroPlataforma, filtroMidia));
+        if (casouCopia) return true;
+        return !filtroMidia && !!filtroPlataforma && item.log_plataforma_nome === filtroPlataforma;
+      }
+      if (Array.isArray(item.plataformas) && item.plataformas.length > 0) {
+        const casouPerfil = item.plataformas.some((p) => copiaCasaFiltroPlataformaEMidia(p, filtroPlataforma, filtroMidia));
+        if (casouPerfil) return true;
+        return !filtroMidia && !!filtroPlataforma && item.log_plataforma_nome === filtroPlataforma;
+      }
+      const fallback = [{ plataforma_nome: item.plataforma_nome, midia_fisica: !!item.midia_fisica }];
+      return fallback.some((c) => copiaCasaFiltroPlataformaEMidia(c, filtroPlataforma, filtroMidia));
+    }
+
+    function calcularPlataformasMaisUsadas(biblioteca, plataformasDisponiveis) {
+      const disponiveis = Array.isArray(plataformasDisponiveis) ? plataformasDisponiveis : [];
+      const nomesValidos = new Set(disponiveis.map((p) => p.nome));
+      const contagem = {};
+      (Array.isArray(biblioteca) ? biblioteca : []).forEach((item) => {
+        const posses = obterMinhasPossesDoJogo(item);
+        posses.forEach((p) => {
+          if (p && p.plataforma_nome && nomesValidos.has(p.plataforma_nome)) {
+            contagem[p.plataforma_nome] = (contagem[p.plataforma_nome] || 0) + 1;
+          }
+        });
+      });
+      const ordenadas = Object.keys(contagem).sort((a, b) => {
+        if (contagem[b] !== contagem[a]) return contagem[b] - contagem[a];
+        return a.localeCompare(b, 'pt-BR');
+      });
+      const resultado = ordenadas.slice(0, 9);
+      const jaInclusas = new Set(resultado);
+      if (resultado.length < 5) {
+        for (let i = 0; i < PLATAFORMAS_POPULARES_PADRAO.length && resultado.length < 9; i++) {
+          const nome = PLATAFORMAS_POPULARES_PADRAO[i];
+          if (nomesValidos.has(nome) && !jaInclusas.has(nome)) {
+            resultado.push(nome);
+            jaInclusas.add(nome);
+          }
+        }
+      }
+      if (resultado.length === 0) {
+        return disponiveis.slice(0, 9).map((p) => p.nome);
+      }
+      return resultado;
+    }
+
     // Issue #5: Opções de status estilo Yamtrack (alinhadas à paleta ZeraLogg)
     const STATUS_LOG_OPCOES = [
       { value: 'em_andamento', label: 'Em andamento', badgeClass: 'bg-zl-brand text-white border-violet-300/40' },
@@ -532,16 +684,21 @@
       return `${horas}h ${mins}m`;
     };
 
-    function montarJogoParaLogModal(dadosJogo, meuLog, fallbackJogo) {
+    function montarJogoParaLogModal(dadosJogo, meuLog, fallbackJogo, minhasPosses) {
       const base = dadosJogo || fallbackJogo || {};
       const log = meuLog || null;
+      const posses = Array.isArray(minhasPosses)
+        ? minhasPosses
+        : (fallbackJogo && Array.isArray(fallbackJogo.minhas_posses) ? fallbackJogo.minhas_posses : undefined);
+      const primeiraPosse = posses && posses.length > 0 ? posses[0] : null;
       return {
         id: base.id || base.jogo_id,
         jogo_id: base.id || base.jogo_id,
         titulo: base.titulo || (fallbackJogo && fallbackJogo.titulo) || '',
         capa: base.capa || (fallbackJogo && fallbackJogo.capa) || '',
-        plataforma_id: (fallbackJogo && fallbackJogo.plataforma_id) || (log && log.plataforma_id) || null,
-        plataforma_nome: (fallbackJogo && fallbackJogo.plataforma_nome) || (log && log.plataforma_nome) || null,
+        plataforma_id: (fallbackJogo && fallbackJogo.plataforma_id) || (primeiraPosse && primeiraPosse.plataforma_id) || (log && log.plataforma_id) || null,
+        plataforma_nome: (fallbackJogo && fallbackJogo.plataforma_nome) || (primeiraPosse && primeiraPosse.plataforma_nome) || (log && log.plataforma_nome) || null,
+        minhas_posses: posses,
         sem_posse: fallbackJogo ? !!fallbackJogo.sem_posse : false,
         log_status: log ? log.status : null,
         log_plataforma_id: log ? log.plataforma_id : null,
@@ -731,11 +888,16 @@
     // "duplicado na família".
     const contaDonos = (jogo) => new Set((jogo.donos || []).map(d => d.usuario_id)).size;
 
-    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, onToggleMidiaFisica, isAdmin, readonly, ocultarPreviewComentario, modoImportacao }) {
+    function GameCard({ jogo, onEdit, onDelete, onEditLog, onOpenComments, onToggleMidiaFisica, onManagePlatforms, isAdmin, readonly, ocultarPreviewComentario, modoImportacao }) {
       const jogoId = jogo.jogo_id || jogo.id;
       const totalComentarios = Number(jogo.total_comentarios || 0);
+      const minhasPosses = obterMinhasPossesDoJogo(jogo);
+      const qtdMinhasPosses = minhasPosses.length;
+      const plataformasExibicao = obterPlataformasExibicaoCard(jogo);
+      const usarPillsPlataforma = !jogo.sem_posse && !modoImportacao && (Array.isArray(jogo.minhas_posses) || Array.isArray(jogo.plataformas)) && plataformasExibicao.length > 0;
       const plataformaExibida = jogo.plataforma_nome || jogo.log_plataforma_nome || jogo.plataforma;
-      const podeAlternarMidia = !readonly && !jogo.sem_posse && !!jogo.posse_id && !!onToggleMidiaFisica;
+      const podeAlternarMidia = !readonly && !jogo.sem_posse && qtdMinhasPosses === 1 && !!onToggleMidiaFisica;
+      const podeGerenciarPlataformas = !modoImportacao && !!onManagePlatforms;
 
       // Selo de donos (#20): quem, dentro do vínculo familiar, tem este jogo.
       // `donos` traz uma entrada por POSSE, e as minhas duas plataformas do
@@ -819,8 +981,32 @@
             )}
 
             {/* Botões de ação no hover: separados da edição canônica para não conflitar */}
-            {(onEditLog || podeAlternarMidia || (!readonly && (isAdmin || onDelete))) && (
-              <div className={`absolute right-1.5 sm:right-2 ${temNota ? 'top-8 sm:top-9' : 'top-1.5 sm:top-2'} flex gap-1 sm:gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200`}>
+            {(onEditLog || podeAlternarMidia || podeGerenciarPlataformas || (!readonly && (isAdmin || onDelete))) && (
+              <div className={`absolute right-1.5 sm:right-2 ${temNota ? 'top-8 sm:top-9' : 'top-1.5 sm:top-2'} flex flex-wrap justify-end gap-1 sm:gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 max-w-[calc(100%-0.75rem)]`}>
+                {podeGerenciarPlataformas && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onManagePlatforms(jogo); }}
+                    title={qtdMinhasPosses > 0 ? 'Gerenciar plataformas' : 'Adicionar à minha biblioteca'}
+                    aria-label={qtdMinhasPosses > 0 ? 'Gerenciar plataformas' : 'Adicionar à minha biblioteca'}
+                    className={`p-1.5 sm:p-2 rounded-full backdrop-blur-sm shadow-lg transition-colors ${
+                      qtdMinhasPosses > 0
+                        ? 'bg-zl-bg/85 hover:bg-zl-brand text-white'
+                        : 'bg-zl-brand/90 hover:bg-zl-brand-hover text-white'
+                    }`}
+                  >
+                    {qtdMinhasPosses > 0 ? (
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
+                        <rect x="2" y="6" width="20" height="12" rx="4" />
+                        <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4" viewBox="0 0 20 20" fill="currentColor">
+                        <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
+                      </svg>
+                    )}
+                  </button>
+                )}
                 {podeAlternarMidia && (
                   <button
                     type="button"
@@ -862,7 +1048,7 @@
                 {!readonly && onDelete && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onDelete(jogo); }}
-                    title={isAdmin ? 'Excluir do catálogo' : (jogo.sem_posse ? 'Remover registro do tracker' : 'Remover da biblioteca')}
+                    title={isAdmin ? 'Excluir do catálogo' : (jogo.sem_posse ? 'Remover registro do tracker' : (qtdMinhasPosses > 1 ? 'Remover plataforma(s) da biblioteca' : 'Remover da biblioteca'))}
                     className="p-1.5 sm:p-2 bg-zl-bg/85 hover:bg-red-600 text-white rounded-full backdrop-blur-sm shadow-lg transition-colors"
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-4 sm:w-4" viewBox="0 0 20 20" fill="currentColor">
@@ -886,12 +1072,44 @@
                 </a>
               ) : jogo.titulo}
             </h2>
-            {/* plataforma_nome é a plataforma real da posse (2a) ou do log sem posse (#5);
-                plataforma (sem sufixo) é o texto livre legado da tabela jogos. */}
-            <div className="flex flex-wrap items-center gap-1.5 mb-2 sm:mb-3">
-              <span className="text-[10px] sm:text-xs font-semibold text-zl-brand uppercase tracking-wide">{plataformaExibida}</span>
-              {!jogo.sem_posse && jogo.midia_fisica && <MidiaFisicaBadge plataformaNome={plataformaExibida} />}
-            </div>
+            {/* Plataformas do card: na biblioteca e no perfil exibe até 2 pills +
+                badge "+N" (clicável para gerenciar quando permitido); em sem_posse,
+                catálogo e importação mantém o texto simples. */}
+            {usarPillsPlataforma ? (
+              <div
+                className={`flex flex-wrap items-center gap-1 mb-2 sm:mb-3 ${podeGerenciarPlataformas ? 'cursor-pointer' : ''}`}
+                onClick={podeGerenciarPlataformas ? (e) => { e.stopPropagation(); onManagePlatforms(jogo); } : undefined}
+                title={podeGerenciarPlataformas ? (qtdMinhasPosses > 0 ? 'Clique para gerenciar plataformas' : 'Clique para adicionar à minha biblioteca') : undefined}
+              >
+                {plataformasExibicao.slice(0, 2).map((p) => (
+                  <span
+                    key={p.plataforma_id || p.plataforma_nome}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] sm:text-xs font-semibold leading-tight border max-w-full ${
+                      p.midia_fisica
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                        : 'bg-zl-brand/15 text-violet-300 border-zl-brand/35'
+                    } ${podeGerenciarPlataformas ? 'hover:brightness-110 transition-all' : ''}`}
+                    title={p.midia_fisica ? `${p.plataforma_nome} · Mídia física (${getMidiaInfoPlataforma(p.plataforma_nome).descricao})` : `${p.plataforma_nome} · Digital`}
+                  >
+                    <span className="truncate">{p.plataforma_nome}</span>
+                    {p.midia_fisica && <MidiaFisicaIcon plataformaNome={p.plataforma_nome} className="h-3 w-3 flex-shrink-0 text-amber-300" />}
+                  </span>
+                ))}
+                {plataformasExibicao.length > 2 && (
+                  <span
+                    className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] sm:text-xs font-semibold leading-tight bg-white/10 text-zl-muted border border-white/15"
+                    title={plataformasExibicao.slice(2).map((p) => (p.midia_fisica ? `${p.plataforma_nome} (Física)` : p.plataforma_nome)).join(', ')}
+                  >
+                    +{plataformasExibicao.length - 2}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 mb-2 sm:mb-3">
+                <span className="text-[10px] sm:text-xs font-semibold text-zl-brand uppercase tracking-wide">{plataformaExibida}</span>
+                {!jogo.sem_posse && jogo.midia_fisica && <MidiaFisicaBadge plataformaNome={plataformaExibida} />}
+              </div>
+            )}
             {/* Selo de origem (#20) ou indicação de "Sem posse" (#5) */}
             {jogo.sem_posse ? (
               <p className="text-[10px] sm:text-xs text-amber-400/90 -mt-2 mb-2 sm:-mt-3 sm:mb-3 truncate" title="Jogo registrado apenas no tracker (sem posse na biblioteca)">
@@ -1678,37 +1896,619 @@
       );
     }
 
-    function AdicionarPosseModal({ onAdded, onCancel, onCadastrarNovo, plataformas, jogoInicial }) {
+    // Seletor híbrido de múltiplas plataformas (Opção A):
+    // 1. Topo com cópias marcadas (toggle Física/Digital e + Data expansível por cópia).
+    // 2. Busca textual sobre todas as plataformas do banco + dropdown de categoria lado a lado ("Mais usadas" dinâmica + famílias).
+    function SeletorPlataformasHibrido({ plataformas, selecionadas, onChange, maisUsadasNomes, disabled, mensagemVazio }) {
+      const [busca, setBusca] = useState('');
+      const [grupoAtivo, setGrupoAtivo] = useState('popular');
+      const [datasAbertas, setDatasAbertas] = useState({});
+
+      const listaPlataformas = Array.isArray(plataformas) ? plataformas : [];
+      const porNome = React.useMemo(() => {
+        const mapa = {};
+        listaPlataformas.forEach((p) => { mapa[p.nome] = p; });
+        return mapa;
+      }, [listaPlataformas]);
+
+      const gruposMontados = React.useMemo(() => {
+        const mapeados = new Set();
+        const resultado = [];
+        GRUPOS_PLATAFORMAS.forEach((g) => {
+          const encontrados = [];
+          g.itens.forEach((nome) => {
+            if (porNome[nome] && !mapeados.has(nome)) {
+              encontrados.push(porNome[nome]);
+              mapeados.add(nome);
+            }
+          });
+          if (encontrados.length > 0) {
+            resultado.push({ id: g.id, label: g.label, itens: encontrados });
+          }
+        });
+        const extras = listaPlataformas
+          .filter((p) => !mapeados.has(p.nome))
+          .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+        if (extras.length > 0) {
+          const grupoOutros = resultado.find((g) => g.id === 'outros');
+          if (grupoOutros) {
+            grupoOutros.itens = grupoOutros.itens.concat(extras);
+          } else {
+            resultado.push({ id: 'outros', label: 'Outros', itens: extras });
+          }
+        }
+        return resultado;
+      }, [listaPlataformas, porNome]);
+
+      const populares = React.useMemo(() => {
+        const nomes = Array.isArray(maisUsadasNomes) && maisUsadasNomes.length > 0
+          ? maisUsadasNomes
+          : PLATAFORMAS_POPULARES_PADRAO;
+        const vistos = new Set();
+        const lista = [];
+        nomes.forEach((nome) => {
+          if (porNome[nome] && !vistos.has(nome)) {
+            lista.push(porNome[nome]);
+            vistos.add(nome);
+          }
+        });
+        if (lista.length === 0) return listaPlataformas.slice(0, 9);
+        return lista;
+      }, [maisUsadasNomes, porNome, listaPlataformas]);
+
+      const idsSelecionados = React.useMemo(
+        () => new Set(selecionadas.map((s) => String(s.plataforma_id))),
+        [selecionadas]
+      );
+
+      const alternarPlataforma = (plat) => {
+        if (disabled) return;
+        const key = String(plat.id);
+        if (idsSelecionados.has(key)) {
+          onChange(selecionadas.filter((s) => String(s.plataforma_id) !== key));
+          setDatasAbertas((prev) => {
+            if (!prev[key]) return prev;
+            const proximo = Object.assign({}, prev);
+            delete proximo[key];
+            return proximo;
+          });
+        } else {
+          const nova = {
+            plataforma_id: plat.id,
+            plataforma_nome: plat.nome,
+            midia_fisica: false,
+            data_aquisicao: '',
+          };
+          const proximaLista = selecionadas.concat([nova]).sort((a, b) =>
+            a.plataforma_nome.localeCompare(b.plataforma_nome, 'pt-BR')
+          );
+          onChange(proximaLista);
+        }
+      };
+
+      const alternarMidiaFisica = (plataformaId) => {
+        if (disabled) return;
+        const key = String(plataformaId);
+        onChange(selecionadas.map((s) =>
+          String(s.plataforma_id) === key ? Object.assign({}, s, { midia_fisica: !s.midia_fisica }) : s
+        ));
+      };
+
+      const atualizarData = (plataformaId, valor) => {
+        if (disabled) return;
+        const key = String(plataformaId);
+        onChange(selecionadas.map((s) =>
+          String(s.plataforma_id) === key ? Object.assign({}, s, { data_aquisicao: valor }) : s
+        ));
+      };
+
+      const buscaTrim = busca.trim();
+      const buscaNorm = normalizarTituloBasico(buscaTrim);
+      const buscaLower = buscaTrim.toLowerCase();
+
+      let visiveis = [];
+      if (buscaTrim) {
+        visiveis = listaPlataformas.filter((p) => {
+          const nomeLower = p.nome.toLowerCase();
+          if (nomeLower.indexOf(buscaLower) !== -1) return true;
+          return buscaNorm && normalizarTituloBasico(p.nome).indexOf(buscaNorm) !== -1;
+        });
+      } else if (grupoAtivo === 'popular') {
+        visiveis = populares;
+      } else {
+        const grp = gruposMontados.find((g) => g.id === grupoAtivo);
+        visiveis = grp ? grp.itens : populares;
+      }
+
+      const categorias = [{ id: 'popular', label: 'Mais usadas', count: 0 }].concat(
+        gruposMontados.map((g) => ({
+          id: g.id,
+          label: g.label,
+          count: g.itens.filter((p) => idsSelecionados.has(String(p.id))).length,
+        }))
+      );
+
+      return (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-zl-muted">
+                Suas cópias ({selecionadas.length})
+              </span>
+              {selecionadas.length > 0 && (
+                <span className="text-[11px] text-zl-muted">
+                  Clique em Digital/Física ou + Data por cópia
+                </span>
+              )}
+            </div>
+            {selecionadas.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/15 bg-zl-bg/40 p-3 text-xs text-zl-muted text-center">
+                {mensagemVazio || 'Nenhuma plataforma marcada. Selecione ao menos uma abaixo.'}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {selecionadas.map((item) => {
+                  const key = String(item.plataforma_id);
+                  const dataAberta = !!datasAbertas[key];
+                  const midiaInfo = getMidiaInfoPlataforma(item.plataforma_nome);
+                  return (
+                    <div key={key} className="rounded-lg border border-white/10 bg-zl-bg px-3 py-2 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-semibold text-zl-text truncate">
+                          {item.plataforma_nome}
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => alternarMidiaFisica(item.plataforma_id)}
+                            title={item.midia_fisica ? `Mídia física (${midiaInfo.descricao}) — clique para alterar para digital` : 'Mídia digital — clique para marcar como mídia física'}
+                            className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md border transition-colors ${
+                              item.midia_fisica
+                                ? 'bg-amber-500/15 border-amber-400/40 text-amber-300 font-semibold'
+                                : 'bg-zl-surface border-white/15 text-zl-muted hover:text-zl-text hover:border-white/30'
+                            } disabled:opacity-50`}
+                          >
+                            <MidiaFisicaIcon plataformaNome={item.plataforma_nome} className="h-3.5 w-3.5" />
+                            <span>{item.midia_fisica ? 'Física' : 'Digital'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => setDatasAbertas((prev) => Object.assign({}, prev, { [key]: !prev[key] }))}
+                            title="Definir ou editar data de aquisição"
+                            className={`text-xs px-2 py-1 rounded-md border transition-colors ${
+                              dataAberta || item.data_aquisicao
+                                ? 'bg-zl-brand/15 border-zl-brand/40 text-violet-300 font-medium'
+                                : 'bg-zl-surface border-white/15 text-zl-muted hover:text-zl-text hover:border-white/30'
+                            } disabled:opacity-50`}
+                          >
+                            {item.data_aquisicao ? formatarDataBr(item.data_aquisicao) : '+ Data'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => alternarPlataforma({ id: item.plataforma_id, nome: item.plataforma_nome })}
+                            aria-label={`Remover ${item.plataforma_nome}`}
+                            title={`Desmarcar ${item.plataforma_nome}`}
+                            className="w-6 h-6 rounded-md border border-white/15 text-zl-muted hover:text-red-400 hover:border-red-500/40 flex items-center justify-center text-sm leading-none transition-colors disabled:opacity-50"
+                          >
+                            &times;
+                          </button>
+                        </div>
+                      </div>
+                      {dataAberta && (
+                        <div className="flex items-center gap-2 pt-1.5 border-t border-white/10">
+                          <label className="text-xs text-zl-muted flex-shrink-0">Aquisição:</label>
+                          <input
+                            type="date"
+                            disabled={disabled}
+                            value={item.data_aquisicao || ''}
+                            onChange={(e) => atualizarData(item.plataforma_id, e.target.value)}
+                            className="flex-1 min-w-0 text-xs px-2 py-1 rounded-md bg-zl-surface border border-white/15 text-zl-text focus:border-zl-brand outline-none"
+                          />
+                          {item.data_aquisicao && (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => atualizarData(item.plataforma_id, '')}
+                              className="text-xs text-zl-muted hover:text-zl-text underline flex-shrink-0"
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-white/10 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1 min-w-0">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-zl-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+                <input
+                  type="text"
+                  disabled={disabled}
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  placeholder="Buscar plataforma (ex: Switch, PS2)..."
+                  className="w-full text-xs sm:text-sm pl-9 pr-8 py-2 bg-zl-bg rounded-lg border border-white/15 text-zl-text placeholder:text-zl-muted focus:border-zl-brand outline-none"
+                />
+                {buscaTrim && (
+                  <button
+                    type="button"
+                    onClick={() => setBusca('')}
+                    aria-label="Limpar busca de plataforma"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zl-muted hover:text-zl-text text-sm leading-none"
+                  >
+                    &times;
+                  </button>
+                )}
+              </div>
+              <select
+                aria-label="Categoria de plataforma"
+                disabled={disabled}
+                value={grupoAtivo}
+                onChange={(e) => { setGrupoAtivo(e.target.value); if (busca) setBusca(''); }}
+                className="w-full sm:w-44 flex-shrink-0 text-xs sm:text-sm px-2.5 py-2 bg-zl-bg rounded-lg border border-white/15 text-zl-text focus:border-zl-brand outline-none disabled:opacity-50"
+              >
+                {categorias.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.count > 0 ? `${cat.label} (${cat.count})` : cat.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {buscaTrim && (
+              <div className="text-xs text-zl-muted">
+                Buscando em todas as categorias: {visiveis.length} resultado{visiveis.length === 1 ? '' : 's'} para "{buscaTrim}"
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {visiveis.length > 0 ? visiveis.map((plat) => {
+                const ativa = idsSelecionados.has(String(plat.id));
+                return (
+                  <button
+                    key={plat.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => alternarPlataforma(plat)}
+                    className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition-colors ${
+                      ativa
+                        ? 'bg-zl-brand/20 border-zl-brand/50 text-violet-200 font-semibold'
+                        : 'bg-zl-bg border-white/15 text-zl-text hover:border-zl-brand/50'
+                    } disabled:opacity-50`}
+                  >
+                    <span>{ativa ? '✓' : '+'}</span>
+                    <span>{plat.nome}</span>
+                  </button>
+                );
+              }) : (
+                <span className="text-xs text-zl-muted">Nenhuma plataforma encontrada.</span>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function converterPossesParaEdicao(posses) {
+      return (Array.isArray(posses) ? posses : [])
+        .map((p) => ({
+          plataforma_id: p.plataforma_id,
+          plataforma_nome: p.plataforma_nome || '',
+          midia_fisica: !!p.midia_fisica,
+          data_aquisicao: normalizarDataInput(p.data_aquisicao),
+        }))
+        .sort((a, b) => a.plataforma_nome.localeCompare(b.plataforma_nome, 'pt-BR'));
+    }
+
+    // Modal dedicado para gerenciar as plataformas de um jogo existente (adicionar,
+    // alterar mídia física/data, desmarcar) e também para remoção seletiva quando
+    // o usuário clica na lixeira de um card com 2+ plataformas próprias.
+    function GerenciarPlataformasModal({ jogo, plataformas, maisUsadasNomes, modoInicial, onSaved, onCancel }) {
+      const jogoId = jogo.jogo_id || jogo.id;
+      const possesIniciais = React.useMemo(
+        () => converterPossesParaEdicao(obterMinhasPossesDoJogo(jogo)),
+        [jogo]
+      );
+      const [modo, setModo] = useState(
+        modoInicial === 'remover' && possesIniciais.length >= 2 ? 'remover' : 'editar'
+      );
+      const [selecionadas, setSelecionadas] = useState(() => possesIniciais);
+      const [idsParaRemover, setIdsParaRemover] = useState({});
+      const [salvando, setSalvando] = useState(false);
+      const [erro, setErro] = useState('');
+
+      useEffect(() => {
+        const handleKey = (e) => {
+          if (e.key === 'Escape' && !salvando) onCancel();
+        };
+        window.addEventListener('keydown', handleKey);
+        return () => window.removeEventListener('keydown', handleKey);
+      }, [salvando, onCancel]);
+
+      const persistirPosses = async (listaFinal) => {
+        setErro('');
+        setSalvando(true);
+        try {
+          const res = await axios.put(`${BACKEND_URL}/posses/jogo/${jogoId}`, {
+            posses: listaFinal.map((s) => ({
+              plataforma_id: parseInt(s.plataforma_id, 10),
+              midia_fisica: !!s.midia_fisica,
+              data_aquisicao: s.data_aquisicao || null,
+            })),
+          });
+          onSaved(res.data);
+        } catch (err) {
+          setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao atualizar as plataformas.');
+        } finally {
+          setSalvando(false);
+        }
+      };
+
+      const handleSalvarEdicao = async () => {
+        if (selecionadas.length === 0) {
+          if (possesIniciais.length === 0) {
+            setErro('Selecione ao menos uma plataforma.');
+            return;
+          }
+          const ok = window.confirm(
+            `Remover "${jogo.titulo}" de todas as plataformas da sua biblioteca? (Seu progresso/avaliação continuará salvo.)`
+          );
+          if (!ok) return;
+        }
+        await persistirPosses(selecionadas);
+      };
+
+      const qtdParaRemover = Object.keys(idsParaRemover).filter((k) => idsParaRemover[k]).length;
+
+      const handleRemoverSelecionadas = async () => {
+        if (qtdParaRemover === 0) return;
+        const restantes = possesIniciais.filter((p) => !idsParaRemover[String(p.plataforma_id)]);
+        await persistirPosses(restantes);
+      };
+
+      const handleRemoverTodas = async () => {
+        await persistirPosses([]);
+      };
+
+      const jaTinhaPosse = possesIniciais.length > 0;
+      const removendoTudoNoEditar = modo === 'editar' && jaTinhaPosse && selecionadas.length === 0;
+
+      return (
+        <div className="modal-backdrop p-4" onClick={() => { if (!salvando) onCancel(); }}>
+          <div
+            className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[88vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <img src={jogo.capa} alt={jogo.titulo} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-bold text-zl-text truncate">{jogo.titulo}</h2>
+                  <p className="text-xs text-zl-muted truncate">
+                    {modo === 'remover'
+                      ? 'Remover plataforma(s) da biblioteca'
+                      : (jaTinhaPosse ? 'Gerenciar plataformas na sua biblioteca' : 'Adicionar à minha biblioteca')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={onCancel}
+                aria-label="Fechar"
+                className="text-zl-muted hover:text-zl-text text-xl leading-none px-1 disabled:opacity-50"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-grow">
+              {erro && (
+                <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">
+                  {erro}
+                </div>
+              )}
+
+              {modo === 'remover' ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-zl-muted">
+                    Você possui este jogo em <strong className="text-zl-text">{possesIniciais.length}</strong> plataformas. Marque quais deseja remover (seu progresso e avaliação serão mantidos):
+                  </p>
+                  <div className="space-y-2">
+                    {possesIniciais.map((p) => {
+                      const key = String(p.plataforma_id);
+                      const marcado = !!idsParaRemover[key];
+                      return (
+                        <label
+                          key={key}
+                          className={`flex items-center justify-between gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                            marcado
+                              ? 'bg-red-600/15 border-red-500/45 text-red-200'
+                              : 'bg-zl-bg border-white/10 text-zl-text hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={salvando}
+                              checked={marcado}
+                              onChange={(e) => setIdsParaRemover((prev) => Object.assign({}, prev, { [key]: e.target.checked }))}
+                              className="form-checkbox accent-red-500"
+                            />
+                            <span className="text-sm font-semibold truncate">{p.plataforma_nome}</span>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-xs text-zl-muted flex-shrink-0">
+                            {p.midia_fisica ? (
+                              <React.Fragment>
+                                <MidiaFisicaIcon plataformaNome={p.plataforma_nome} className="h-3.5 w-3.5 text-amber-300" />
+                                <span className="text-amber-300">Física</span>
+                              </React.Fragment>
+                            ) : 'Digital'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={salvando}
+                    onClick={() => { setErro(''); setModo('editar'); }}
+                    className="text-xs text-zl-brand hover:underline"
+                  >
+                    Ou adicionar/editar plataformas
+                  </button>
+                </div>
+              ) : (
+                <SeletorPlataformasHibrido
+                  plataformas={plataformas}
+                  selecionadas={selecionadas}
+                  onChange={(lista) => { setSelecionadas(lista); if (erro) setErro(''); }}
+                  maisUsadasNomes={maisUsadasNomes}
+                  disabled={salvando}
+                  mensagemVazio={jaTinhaPosse ? 'Todas desmarcadas. Ao salvar, o jogo será removido da sua biblioteca.' : undefined}
+                />
+              )}
+            </div>
+
+            <div className="bg-zl-bg px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10">
+              {modo === 'remover' ? (
+                <React.Fragment>
+                  <button
+                    type="button"
+                    disabled={salvando}
+                    onClick={handleRemoverTodas}
+                    className="px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg border border-red-500/40 bg-red-600/15 hover:bg-red-600/30 text-red-300 disabled:opacity-50 transition-colors"
+                  >
+                    Remover todas ({possesIniciais.length})
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={onCancel}
+                      className="px-4 py-2 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text text-sm font-semibold rounded-lg border border-white/15 disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={salvando || qtdParaRemover === 0}
+                      onClick={handleRemoverSelecionadas}
+                      className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors"
+                    >
+                      {salvando ? 'Removendo...' : `Remover (${qtdParaRemover})`}
+                    </button>
+                  </div>
+                </React.Fragment>
+              ) : (
+                <React.Fragment>
+                  <span className="text-xs text-zl-muted">
+                    {selecionadas.length === 0
+                      ? (jaTinhaPosse ? 'Remove todas as cópias.' : 'Escolha ao menos 1 plataforma.')
+                      : `${selecionadas.length} ${selecionadas.length === 1 ? 'cópia vinculada' : 'cópias vinculadas'} ao jogo.`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={onCancel}
+                      className="px-4 py-2 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text text-sm font-semibold rounded-lg border border-white/15 disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={salvando || (!jaTinhaPosse && selecionadas.length === 0)}
+                      onClick={handleSalvarEdicao}
+                      className={`px-4 py-2 text-sm font-semibold rounded-lg shadow-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed text-white ${
+                        removendoTudoNoEditar
+                          ? 'bg-red-600 hover:bg-red-700'
+                          : 'bg-zl-brand hover:bg-zl-brand-hover'
+                      }`}
+                    >
+                      {salvando
+                        ? 'Salvando...'
+                        : removendoTudoNoEditar
+                          ? 'Remover da biblioteca'
+                          : jaTinhaPosse
+                            ? `Salvar (${selecionadas.length})`
+                            : (selecionadas.length > 0 ? `Adicionar (${selecionadas.length})` : 'Adicionar')}
+                    </button>
+                  </div>
+                </React.Fragment>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function AdicionarPosseModal({ onAdded, onCancel, onCadastrarNovo, plataformas, jogoInicial, biblioteca, maisUsadasNomes }) {
+      const buscarPossesExistentes = useCallback((jogo) => {
+        if (!jogo || !Array.isArray(biblioteca)) return [];
+        const idAlvo = jogo.id || jogo.jogo_id;
+        const encontrado = biblioteca.find((item) => (item.jogo_id || item.id) === idAlvo);
+        return encontrado ? converterPossesParaEdicao(obterMinhasPossesDoJogo(encontrado)) : [];
+      }, [biblioteca]);
+
       const [selectedJogo, setSelectedJogo] = useState(jogoInicial || null);
       const [termoBusca, setTermoBusca] = useState('');
       const [possuiJogo, setPossuiJogo] = useState(true);
-      const [midiaFisica, setMidiaFisica] = useState(false);
-      const [plataformaId, setPlataformaId] = useState('');
-      const [dataAquisicao, setDataAquisicao] = useState('');
+      const [selecionadas, setSelecionadas] = useState(() => buscarPossesExistentes(jogoInicial));
+      const [jaPossuia, setJaPossuia] = useState(() => buscarPossesExistentes(jogoInicial).length > 0);
+      const [plataformaLogId, setPlataformaLogId] = useState('');
       const [statusInicial, setStatusInicial] = useState('planejando');
       const [saveError, setSaveError] = useState('');
       const [saving, setSaving] = useState(false);
 
-      const plataformaSelecionadaObj = plataformas.find((p) => String(p.id) === String(plataformaId));
-      const plataformaSelecionadaNome = plataformaSelecionadaObj ? plataformaSelecionadaObj.nome : '';
-      const midiaInfoSelecionada = getMidiaInfoPlataforma(plataformaSelecionadaNome);
+      const handleSelecionarJogo = (j) => {
+        const existentes = buscarPossesExistentes(j);
+        setSelectedJogo(j);
+        setSelecionadas(existentes);
+        setJaPossuia(existentes.length > 0);
+        setPossuiJogo(true);
+        setPlataformaLogId('');
+        setSaveError('');
+      };
 
       const handleAdicionar = async (e) => {
         e.preventDefault();
-        if (!plataformaId) { setSaveError('Escolha uma plataforma.'); return; }
-        setSaveError(''); setSaving(true);
+        if (possuiJogo) {
+          if (selecionadas.length === 0) {
+            setSaveError('Selecione ao menos uma plataforma.');
+            return;
+          }
+        } else if (!plataformaLogId) {
+          setSaveError('Escolha uma plataforma.');
+          return;
+        }
+        setSaveError('');
+        setSaving(true);
         try {
+          const jogoId = selectedJogo.id || selectedJogo.jogo_id;
           if (possuiJogo) {
-            await axios.post(`${BACKEND_URL}/posses`, {
-              jogo_id: selectedJogo.id,
-              plataforma_id: parseInt(plataformaId, 10),
-              data_aquisicao: dataAquisicao || null,
-              midia_fisica: midiaFisica,
+            await axios.put(`${BACKEND_URL}/posses/jogo/${jogoId}`, {
+              posses: selecionadas.map((s) => ({
+                plataforma_id: parseInt(s.plataforma_id, 10),
+                midia_fisica: !!s.midia_fisica,
+                data_aquisicao: s.data_aquisicao || null,
+              })),
             });
           } else {
-            await axios.put(`${BACKEND_URL}/logs-jogo/${selectedJogo.id}`, {
+            await axios.put(`${BACKEND_URL}/logs-jogo/${jogoId}`, {
               status: statusInicial,
-              plataforma_id: parseInt(plataformaId, 10),
+              plataforma_id: parseInt(plataformaLogId, 10),
             });
           }
           onAdded();
@@ -1721,7 +2521,7 @@
 
       return (
         <div className="modal-backdrop p-4">
-          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[85vh]">
+          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[88vh]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
               <h2 className="text-xl font-bold text-zl-text">Adicionar jogo / Registrar progresso</h2>
             </div>
@@ -1732,7 +2532,7 @@
                   <BuscaJogoExistente
                     queryInicial={termoBusca}
                     onQueryChange={setTermoBusca}
-                    onSelect={(j) => { setSelectedJogo(j); setSaveError(''); }}
+                    onSelect={handleSelecionarJogo}
                   />
                   <button type="button" onClick={() => onCadastrarNovo(termoBusca.trim())} className="w-full text-sm text-zl-brand hover:underline pt-2">
                     Não encontrei, cadastrar jogo novo
@@ -1748,63 +2548,60 @@
                     </div>
                   </div>
                   {saveError && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{saveError}</div>}
-                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-zl-bg/70 border border-white/10 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={possuiJogo}
-                      onChange={(e) => setPossuiJogo(e.target.checked)}
-                      className="mt-0.5 form-checkbox accent-violet-500"
-                    />
-                    <div className="text-sm">
-                      <div className="font-semibold text-zl-text">Possuo este jogo na minha biblioteca</div>
-                      <div className="text-xs text-zl-muted">
-                        Desmarque se quiser apenas registrar o status (Planejando, Em andamento...) sem contá-lo nas posses da sua biblioteca.
-                      </div>
+                  {jaPossuia ? (
+                    <div className="px-3 py-2 rounded-lg bg-zl-brand/15 border border-zl-brand/35 text-violet-200 text-xs">
+                      Você já possui este jogo na biblioteca. Suas plataformas atuais foram pré-marcadas — adicione ou ajuste abaixo.
                     </div>
-                  </label>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-semibold text-zl-muted">Plataforma</label>
-                    <select value={plataformaId} onChange={(e) => setPlataformaId(e.target.value)} required className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
-                      <option value="" disabled>Selecione...</option>
-                      {plataformas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
-                    </select>
-                  </div>
-                  {possuiJogo ? (
-                    <React.Fragment>
-                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-zl-bg/70 border border-white/10 cursor-pointer hover:border-amber-400/40 transition-colors">
-                        <input
-                          type="checkbox"
-                          checked={midiaFisica}
-                          onChange={(e) => setMidiaFisica(e.target.checked)}
-                          className="mt-0.5 form-checkbox accent-amber-500"
-                        />
-                        <div className="text-sm">
-                          <div className="font-semibold text-zl-text flex items-center gap-1.5">
-                            <MidiaFisicaIcon plataformaNome={plataformaSelecionadaNome} className={`h-4 w-4 ${midiaFisica ? 'text-amber-300' : 'text-zl-muted'}`} />
-                            <span>Mídia física</span>
-                            {plataformaSelecionadaNome && (
-                              <span className="text-xs font-normal text-zl-muted">({midiaInfoSelecionada.descricao})</span>
-                            )}
-                          </div>
-                          <div className="text-xs text-zl-muted">
-                            Desmarcado = mídia digital (padrão). Marque se você possui a cópia física deste jogo.
-                          </div>
+                  ) : (
+                    <label className="flex items-start gap-2.5 p-3 rounded-lg bg-zl-bg/70 border border-white/10 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={possuiJogo}
+                        onChange={(e) => setPossuiJogo(e.target.checked)}
+                        className="mt-0.5 form-checkbox accent-violet-500"
+                      />
+                      <div className="text-sm">
+                        <div className="font-semibold text-zl-text">Possuo este jogo na minha biblioteca</div>
+                        <div className="text-xs text-zl-muted">
+                          Desmarque se quiser apenas registrar o status (Planejando, Em andamento...) sem contá-lo nas posses da sua biblioteca.
                         </div>
-                      </label>
+                      </div>
+                    </label>
+                  )}
+                  {possuiJogo ? (
+                    <SeletorPlataformasHibrido
+                      plataformas={plataformas}
+                      selecionadas={selecionadas}
+                      onChange={(lista) => { setSelecionadas(lista); if (saveError) setSaveError(''); }}
+                      maisUsadasNomes={maisUsadasNomes}
+                      disabled={saving}
+                    />
+                  ) : (
+                    <React.Fragment>
                       <div className="space-y-2">
-                        <label className="block text-sm font-semibold text-zl-muted">Data de aquisição (opcional)</label>
-                        <input type="date" value={dataAquisicao} onChange={(e) => setDataAquisicao(e.target.value)} className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text" />
+                        <label className="block text-sm font-semibold text-zl-muted">Plataforma</label>
+                        <select value={plataformaLogId} onChange={(e) => setPlataformaLogId(e.target.value)} required className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
+                          <option value="" disabled>Selecione...</option>
+                          {plataformas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <label className="block text-sm font-semibold text-zl-muted">Status inicial</label>
+                        <select value={statusInicial} onChange={(e) => setStatusInicial(e.target.value)} className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
+                          {STATUS_LOG_OPCOES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                        </select>
                       </div>
                     </React.Fragment>
-                  ) : (
-                    <div className="space-y-2">
-                      <label className="block text-sm font-semibold text-zl-muted">Status inicial</label>
-                      <select value={statusInicial} onChange={(e) => setStatusInicial(e.target.value)} className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text">
-                        {STATUS_LOG_OPCOES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                      </select>
-                    </div>
                   )}
-                  {!jogoInicial && <button type="button" onClick={() => { setSelectedJogo(null); setMidiaFisica(false); }} className="text-sm text-zl-muted hover:text-zl-text underline">Voltar pra busca</button>}
+                  {!jogoInicial && (
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedJogo(null); setSelecionadas([]); setJaPossuia(false); setPlataformaLogId(''); setSaveError(''); }}
+                      className="text-sm text-zl-muted hover:text-zl-text underline"
+                    >
+                      Voltar pra busca
+                    </button>
+                  )}
                 </form>
               )}
             </div>
@@ -1812,8 +2609,17 @@
             <div className="bg-zl-bg p-4 flex justify-end gap-3 border-t border-white/10">
               <button type="button" onClick={onCancel} className="px-5 py-2.5 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text font-semibold rounded-lg border border-white/15">Cancelar</button>
               {selectedJogo && (
-                <button type="submit" form="posse-form" disabled={saving} className="px-5 py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg shadow-lg transition-colors">
-                  {saving ? 'Salvando...' : (possuiJogo ? 'Adicionar à biblioteca' : 'Registrar no tracker')}
+                <button
+                  type="submit"
+                  form="posse-form"
+                  disabled={saving || (possuiJogo && selecionadas.length === 0)}
+                  className="px-5 py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg shadow-lg transition-colors"
+                >
+                  {saving
+                    ? 'Salvando...'
+                    : possuiJogo
+                      ? (jaPossuia ? `Salvar plataformas (${selecionadas.length})` : (selecionadas.length > 0 ? `Adicionar (${selecionadas.length})` : 'Adicionar à biblioteca'))
+                      : 'Registrar no tracker'}
                 </button>
               )}
             </div>
@@ -1847,6 +2653,19 @@
         jogo.log_data_termino ? String(jogo.log_data_termino).split('T')[0] : ''
       );
       const [comentarios, setComentarios] = useState(jogo.log_comentarios || '');
+      const possesProprias = React.useMemo(() => obterMinhasPossesDoJogo(jogo), [jogo]);
+      const idsPossuidos = React.useMemo(
+        () => new Set(possesProprias.map((p) => String(p.plataforma_id))),
+        [possesProprias]
+      );
+      const plataformasPossuidas = React.useMemo(
+        () => (plataformas || []).filter((p) => idsPossuidos.has(String(p.id))),
+        [plataformas, idsPossuidos]
+      );
+      const plataformasOutras = React.useMemo(
+        () => (plataformas || []).filter((p) => !idsPossuidos.has(String(p.id))),
+        [plataformas, idsPossuidos]
+      );
       const [erro, setErro] = useState('');
       const [salvando, setSalvando] = useState(false);
       const [removendo, setRemovendo] = useState(false);
@@ -1936,9 +2755,24 @@
                     className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text"
                   >
                     <option value="">{jogo.plataforma_nome ? `${jogo.plataforma_nome} (padrão)` : 'Selecione...'}</option>
-                    {plataformas.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nome}</option>
-                    ))}
+                    {plataformasPossuidas.length > 0 ? (
+                      <React.Fragment>
+                        <optgroup label="Suas plataformas">
+                          {plataformasPossuidas.map((p) => (
+                            <option key={p.id} value={p.id}>{p.nome}</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Todas as plataformas">
+                          {plataformasOutras.map((p) => (
+                            <option key={p.id} value={p.id}>{p.nome}</option>
+                          ))}
+                        </optgroup>
+                      </React.Fragment>
+                    ) : (
+                      (plataformas || []).map((p) => (
+                        <option key={p.id} value={p.id}>{p.nome}</option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
@@ -2200,6 +3034,7 @@
       const [dadosJogo, setDadosJogo] = useState(null);
       const [comentarios, setComentarios] = useState([]);
       const [meuLog, setMeuLog] = useState(null);
+      const [minhasPosses, setMinhasPosses] = useState(undefined);
       const [carregando, setCarregando] = useState(true);
       const [erro, setErro] = useState('');
       const [editandoMeuLog, setEditandoMeuLog] = useState(false);
@@ -2215,6 +3050,7 @@
           setDadosJogo(res.data.jogo || null);
           setComentarios(res.data.comentarios || []);
           setMeuLog(res.data.meu_log || null);
+          setMinhasPosses(Array.isArray(res.data.minhas_posses) ? res.data.minhas_posses : undefined);
         } catch (err) {
           setErro((err.response && err.response.data && err.response.data.error) || 'Erro ao carregar comentários.');
         } finally {
@@ -2373,7 +3209,7 @@
 
           {editandoMeuLog && (
             <LogJogoModal
-              jogo={montarJogoParaLogModal(dadosJogo, meuLog, jogo)}
+              jogo={montarJogoParaLogModal(dadosJogo, meuLog, jogo, minhasPosses)}
               plataformas={plataformas || []}
               onSaved={() => {
                 setEditandoMeuLog(false);
@@ -2711,6 +3547,7 @@
       const [editingGame, setEditingGame] = useState(null);
       const [editingLogGame, setEditingLogGame] = useState(null);
       const [commentsGame, setCommentsGame] = useState(null);
+      const [gerenciandoPlataformas, setGerenciandoPlataformas] = useState(null);
       const [isAddModalOpen, setIsAddModalOpen] = useState(false);
       const [isImportarSteamOpen, setIsImportarSteamOpen] = useState(false);
       // true quando o GameFormModal foi aberto via "não encontrei" (dentro do
@@ -2727,6 +3564,10 @@
       // contra '', e um false contaria como filtro sempre ligado.
       const filtrosVazios = { titulo: '', plataforma: '', genero: '', status_log: '', midia: '', gameplay_min: '', gameplay_max: '', metacritic_min: '', metacritic_max: '', so_duplicados: '', faltando: '', ordem: '' };
       const [filters, setFilters] = useState(filtrosVazios);
+      const maisUsadasNomes = React.useMemo(
+        () => calcularPlataformasMaisUsadas(biblioteca, plataformas),
+        [biblioteca, plataformas]
+      );
 
       const handleAuthSuccess = () => {
         const payload = decodeJwt(localStorage.getItem('gameLibToken'));
@@ -2926,24 +3767,42 @@
           }
           return;
         }
+        const minhasPosses = obterMinhasPossesDoJogo(item);
+        if (minhasPosses.length > 1) {
+          setGerenciandoPlataformas({ jogo: item, modo: 'remover' });
+          return;
+        }
+        const posseAlvoId = (minhasPosses[0] && minhasPosses[0].posse_id) || item.posse_id;
+        if (!posseAlvoId) return;
         if (window.confirm(`Remover "${item.titulo}" da sua biblioteca?`)) {
-          try { await axios.delete(`${BACKEND_URL}/posses/${item.posse_id}`); fetchBiblioteca(true); } catch (err) { alert("Erro ao remover."); }
+          try { await axios.delete(`${BACKEND_URL}/posses/${posseAlvoId}`); fetchBiblioteca(true); } catch (err) { alert("Erro ao remover."); }
         }
       };
 
-      // Issue #44: alternância rápida Digital ↔ Física em posses próprias sem excluir o jogo.
+      // Issue #44: alternância rápida Digital ↔ Física quando há 1 posse própria;
+      // com 2+ posses, abre o modal para ajustar cada cópia individualmente.
       const handleToggleMidiaFisica = async (item) => {
-        if (!item || item.sem_posse || !item.posse_id || item.origem_username) return;
-        const novoValor = !item.midia_fisica;
+        if (!item || item.sem_posse || item.origem_username) return;
+        const minhasPosses = obterMinhasPossesDoJogo(item);
+        if (minhasPosses.length !== 1) {
+          setGerenciandoPlataformas({ jogo: item, modo: 'editar' });
+          return;
+        }
+        const posseAlvo = minhasPosses[0];
+        if (!posseAlvo || !posseAlvo.posse_id) return;
+        const novoValor = !posseAlvo.midia_fisica;
         setBiblioteca((prev) => prev.map((b) => {
-          if (b.posse_id !== item.posse_id) return b;
-          const novosDonos = (b.donos || []).map((d) =>
-            d.posse_id === item.posse_id ? { ...d, midia_fisica: novoValor } : d
+          if ((b.jogo_id || b.id) !== (item.jogo_id || item.id)) return b;
+          const novasMinhas = (b.minhas_posses || []).map((mp) =>
+            mp.posse_id === posseAlvo.posse_id ? { ...mp, midia_fisica: novoValor } : mp
           );
-          return { ...b, midia_fisica: novoValor, donos: novosDonos };
+          const novosDonos = (b.donos || []).map((d) =>
+            d.posse_id === posseAlvo.posse_id ? { ...d, midia_fisica: novoValor } : d
+          );
+          return { ...b, midia_fisica: novoValor, minhas_posses: novasMinhas, donos: novosDonos };
         }));
         try {
-          await axios.patch(`${BACKEND_URL}/posses/${item.posse_id}`, { midia_fisica: novoValor });
+          await axios.patch(`${BACKEND_URL}/posses/${posseAlvo.posse_id}`, { midia_fisica: novoValor });
           fetchBiblioteca(true);
         } catch (err) {
           fetchBiblioteca(true);
@@ -2984,26 +3843,14 @@
       // já tem .id/.plataforma/.generos — filtro é server-side, sem reprocessar aqui).
       const itemsBiblioteca = biblioteca
         .filter(item => tituloCorrespondeBusca(item.titulo, filters.titulo))
-        // Casa se QUALQUER dono tiver a plataforma, não só o card (#20). Se eu
-        // tenho o jogo na Steam e a familiar na GOG, virou um card só (o meu);
-        // filtrar por GOG e não achar esconderia justamente a informação que a
-        // consolidação existe pra mostrar. O selo do card explica a divergência.
-        .filter(item => !filters.plataforma
-          || item.plataforma_nome === filters.plataforma
-          || item.log_plataforma_nome === filters.plataforma
-          || (item.donos || []).some(d => d.plataforma_nome === filters.plataforma))
+        // Quando plataforma e mídia estão ambos ativos, exige a mesma cópia.
+        .filter(item => itemCasaFiltroPlataformaEMidia(item, filters.plataforma, filters.midia))
         .filter(item => !filters.genero || (item.generos && item.generos.includes(filters.genero)))
         .filter(item => {
           if (!filters.status_log) return true;
           if (filters.status_log === 'sem_status') return !item.log_status;
           if (filters.status_log === 'sem_posse') return !!item.sem_posse;
           return item.log_status === filters.status_log;
-        })
-        .filter(item => {
-          if (!filters.midia) return true;
-          if (filters.midia === 'fisica') return !item.sem_posse && !!item.midia_fisica;
-          if (filters.midia === 'digital') return !item.sem_posse && !item.midia_fisica;
-          return true;
         })
         .filter(item => !filters.gameplay_min || item.gameplay_minutos >= filters.gameplay_min * 60)
         .filter(item => !filters.gameplay_max || item.gameplay_minutos <= filters.gameplay_max * 60)
@@ -3021,16 +3868,30 @@
 
       const cardItems = modo === 'catalogo' ? catalogo : modo === 'importacao' ? itemsPendentes : itemsBiblioteca;
       // Issue #5: o contador de jogos da biblioteca exclui os jogos registrados
-      // apenas no tracker (sem_posse = true).
+      // apenas no tracker (sem_posse = true). Como a biblioteca já vem
+      // consolidada em 1 item por jogo_id, o contador reflete jogos distintos;
+      // o total de cópias (múltiplas plataformas) aparece apenas no tooltip.
       const totalJogosComPosse = biblioteca.filter(item => !item.sem_posse).length;
+      const totalCopiasComPosse = biblioteca.reduce((acc, item) => {
+        if (item.sem_posse) return acc;
+        const mp = obterMinhasPossesDoJogo(item);
+        if (mp.length > 0) return acc + mp.length;
+        const platsFam = new Set((item.donos || []).map(d => d.plataforma_nome).filter(Boolean)).size;
+        return acc + Math.max(1, platsFam);
+      }, 0);
+      const tooltipCopiasBiblioteca = totalCopiasComPosse > totalJogosComPosse
+        ? `${totalCopiasComPosse.toLocaleString('pt-BR')} cópias no total`
+        : undefined;
       const totalSemPosse = biblioteca.filter(item => item.sem_posse).length;
       const totalItems = modo === 'catalogo' ? totalCatalogo : modo === 'importacao' ? pendentes.length : totalJogosComPosse;
 
-      // Achata as plataformas de todos os donos, não só a do card (#20): sem
-      // isso, uma plataforma que só a familiar usa some da lista de filtros e
-      // vira inalcançável, mesmo com o jogo dela aparecendo na tela.
       const plataformasComJogo = Array.from(new Set(
-        biblioteca.flatMap(item => [item.plataforma_nome, item.log_plataforma_nome, ...(item.donos || []).map(d => d.plataforma_nome)])
+        biblioteca.flatMap(item => [
+          item.plataforma_nome,
+          item.log_plataforma_nome,
+          ...(item.minhas_posses || []).map(p => p.plataforma_nome),
+          ...(item.donos || []).map(d => d.plataforma_nome),
+        ])
       )).filter(Boolean).sort();
       const plataformasCatalogo = plataformas.length > 0 ? plataformas.map(p => p.nome) : PLATAFORMAS;
 
@@ -3039,7 +3900,11 @@
       // que parece defeito. Olha a biblioteca inteira, não a já filtrada,
       // senão o botão some quando o próprio filtro esvazia a lista.
       const temDuplicados = biblioteca.some(item => contaDonos(item) > 1);
-      const temMidiaFisica = biblioteca.some(item => !item.sem_posse && !!item.midia_fisica);
+      const temMidiaFisica = biblioteca.some(item => !item.sem_posse && (
+        !!item.midia_fisica
+        || (item.minhas_posses || []).some(p => !!p.midia_fisica)
+        || (item.donos || []).some(d => !!d.midia_fisica)
+      ));
 
       return (
         <div className={`container mx-auto px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 ${!usuarioUsername ? 'flex-1 flex flex-col pb-8' : 'pb-12'}`}>
@@ -3069,7 +3934,7 @@
                   {Object.keys(filters).some(k => k !== 'ordem' && filters[k] !== '') ? (
                     <span>Exibindo <span className="font-bold text-zl-accent">{cardItems.length}</span> de <span className="font-bold text-zl-accent">{modo === 'biblioteca' ? biblioteca.length : totalItems}</span> itens{modo === 'catalogo' ? ' no catálogo' : modo === 'importacao' ? ' pendentes' : ` (${totalJogosComPosse} na biblioteca${totalSemPosse > 0 ? ` + ${totalSemPosse} sem posse` : ''})`}.</span>
                   ) : (
-                    <span>
+                    <span title={modo === 'biblioteca' ? tooltipCopiasBiblioteca : undefined}>
                       Atualmente com <span className="font-bold text-zl-accent">{totalItems}</span> jogos {modo === 'catalogo' ? 'no catálogo' : modo === 'importacao' ? 'pendentes de revisão' : 'na sua biblioteca'}
                       {modo === 'biblioteca' && totalSemPosse > 0 ? <span> • <span className="font-bold text-amber-400">{totalSemPosse}</span> sem posse no tracker</span> : null}.
                     </span>
@@ -3212,12 +4077,13 @@
                       </div>
                     ) : (
                       <GameCard
-                        key={item.posse_id ? `posse-${item.posse_id}` : `jogo-${item.id}`}
+                        key={`jogo-${item.id}`}
                         jogo={item}
                         onEdit={(j)=>{setNovoJogoParaPosse(false);setPendenteParaResolverAposCadastro(null);setTituloInicialNovoJogo('');setEditingGame(j);setIsModalOpen(true);}}
                         onEditLog={modo === 'catalogo' ? undefined : (j)=>setEditingLogGame(j)}
                         onOpenComments={(j)=>setCommentsGame(j)}
                         onToggleMidiaFisica={modo === 'biblioteca' ? handleToggleMidiaFisica : undefined}
+                        onManagePlatforms={modo === 'biblioteca' ? (j)=>setGerenciandoPlataformas({ jogo: j, modo: 'editar' }) : undefined}
                         onDelete={handleDeleteCard}
                         isAdmin={isAdmin && modo === 'catalogo'}
                         readonly={modo !== 'catalogo' && !!item.origem_username}
@@ -3264,10 +4130,22 @@
           {isAddModalOpen && (
             <AdicionarPosseModal
               plataformas={plataformas}
+              biblioteca={biblioteca}
+              maisUsadasNomes={maisUsadasNomes}
               jogoInicial={jogoParaPosseInicial}
               onAdded={() => { setIsAddModalOpen(false); setJogoParaPosseInicial(null); fetchBiblioteca(true); }}
               onCancel={() => { setIsAddModalOpen(false); setJogoParaPosseInicial(null); }}
               onCadastrarNovo={(titulo) => { setIsAddModalOpen(false); setNovoJogoParaPosse(true); setPendenteParaResolverAposCadastro(null); setTituloInicialNovoJogo((titulo || '').trim()); setEditingGame(null); setIsModalOpen(true); }}
+            />
+          )}
+          {gerenciandoPlataformas && (
+            <GerenciarPlataformasModal
+              jogo={gerenciandoPlataformas.jogo}
+              modoInicial={gerenciandoPlataformas.modo}
+              plataformas={plataformas}
+              maisUsadasNomes={maisUsadasNomes}
+              onSaved={() => { setGerenciandoPlataformas(null); fetchBiblioteca(true); }}
+              onCancel={() => setGerenciandoPlataformas(null)}
             />
           )}
           {isImportarSteamOpen && (
@@ -4777,26 +5655,28 @@
 
       const handleFilterChange = (e) => setFilters((p) => ({ ...p, [e.target.name]: e.target.value }));
 
-      const plataformasComJogo = Array.from(new Set(biblioteca.map((j) => j.plataforma_nome).filter(Boolean))).sort();
-      const temMidiaFisica = biblioteca.some((j) => !j.sem_posse && !!j.midia_fisica);
+      const plataformasComJogo = Array.from(new Set(
+        biblioteca.flatMap((j) => [
+          j.plataforma_nome,
+          j.log_plataforma_nome,
+          ...(j.plataformas || []).map((p) => p.plataforma_nome),
+        ])
+      )).filter(Boolean).sort();
+      const temMidiaFisica = biblioteca.some((j) => !j.sem_posse && (
+        !!j.midia_fisica || (j.plataformas || []).some((p) => !!p.midia_fisica)
+      ));
 
       // Mesmo shape que a index espera do GameCard: precisa de "id" (usa
       // jogo_id, já que não há posse_id aqui — não revelar origem é o ponto).
       const itens = biblioteca
         .filter((j) => tituloCorrespondeBusca(j.titulo, filters.titulo))
-        .filter((j) => !filters.plataforma || j.plataforma_nome === filters.plataforma)
+        .filter((j) => itemCasaFiltroPlataformaEMidia(j, filters.plataforma, filters.midia))
         .filter((j) => !filters.genero || (j.generos && j.generos.includes(filters.genero)))
         .filter((j) => {
           if (!filters.status_log) return true;
           if (filters.status_log === 'sem_status') return !j.log_status;
           if (filters.status_log === 'sem_posse') return !!j.sem_posse;
           return j.log_status === filters.status_log;
-        })
-        .filter((j) => {
-          if (!filters.midia) return true;
-          if (filters.midia === 'fisica') return !j.sem_posse && !!j.midia_fisica;
-          if (filters.midia === 'digital') return !j.sem_posse && !j.midia_fisica;
-          return true;
         })
         .filter((j) => !filters.gameplay_min || j.gameplay_minutos >= filters.gameplay_min * 60)
         .filter((j) => !filters.gameplay_max || j.gameplay_minutos <= filters.gameplay_max * 60)
@@ -4885,7 +5765,12 @@
               </div>
               {perfil.bio && <p className="text-gray-400 mt-1.5 max-w-xl whitespace-pre-line">{perfil.bio}</p>}
               <div className="flex gap-4 justify-center sm:justify-start mt-3">
-                <span className="text-gray-300 text-sm"><span className="font-bold text-white">{perfil.contadores.jogos}</span> jogos</span>
+                <span
+                  className="text-gray-300 text-sm"
+                  title={perfil.contadores.copias > perfil.contadores.jogos ? `${Number(perfil.contadores.copias).toLocaleString('pt-BR')} cópias no total` : undefined}
+                >
+                  <span className="font-bold text-white">{perfil.contadores.jogos}</span> jogos
+                </span>
                 <button
                   type="button"
                   onClick={() => setAbaVinculosModal('amigos')}
@@ -4961,7 +5846,7 @@
             {itens.length > 0
               ? itens.map((item) => (
                   <GameCard
-                    key={`${item.id}-${item.plataforma_id}`}
+                    key={`jogo-${item.id}`}
                     jogo={item}
                     onOpenComments={(j) => setCommentsGame(j)}
                     ocultarPreviewComentario={!ehMeuProprioPerfil && item.meu_log_status !== 'concluido'}
@@ -5015,6 +5900,8 @@
       const [jogo, setJogo] = useState(null);
       const [comentarios, setComentarios] = useState([]);
       const [meuLog, setMeuLog] = useState(null);
+      const [minhasPosses, setMinhasPosses] = useState([]);
+      const [gerenciandoPlataformas, setGerenciandoPlataformas] = useState(false);
       const [plataformas, setPlataformas] = useState([]);
       const [apiConfig, setApiConfig] = useState({});
       const [allGeneros, setAllGeneros] = useState([]);
@@ -5082,6 +5969,7 @@
           setJogo(resCom.data.jogo || null);
           setComentarios(resCom.data.comentarios || []);
           setMeuLog(resCom.data.meu_log || null);
+          setMinhasPosses(Array.isArray(resCom.data.minhas_posses) ? resCom.data.minhas_posses : []);
           setPlataformas(resPlat.data || []);
           if (isAdmin && responses[2] && responses[3]) {
             setApiConfig(responses[2].data || {});
@@ -5231,7 +6119,38 @@
                   )}
                 </div>
 
-                <div className="pt-2">
+                {!isAdmin && (
+                  <div className="pt-1 space-y-1.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-zl-muted">
+                      Minhas plataformas
+                    </div>
+                    {minhasPosses.length > 0 ? (
+                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
+                        {minhasPosses.map((p) => {
+                          const dataTxt = p.data_aquisicao ? ` · Adquirido em ${formatarDataBr(p.data_aquisicao)}` : '';
+                          return (
+                            <span
+                              key={p.plataforma_id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                p.midia_fisica
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                                  : 'bg-zl-brand/15 text-violet-300 border-zl-brand/35'
+                              }`}
+                              title={`${p.plataforma_nome} · ${p.midia_fisica ? 'Mídia física' : 'Digital'}${dataTxt}`}
+                            >
+                              <span>{p.plataforma_nome}</span>
+                              {p.midia_fisica && <MidiaFisicaIcon plataformaNome={p.plataforma_nome} className="h-3.5 w-3.5 text-amber-300" />}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zl-muted">Você ainda não possui este jogo na sua biblioteca.</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
                   {isAdmin ? (
                     <button
                       type="button"
@@ -5241,13 +6160,22 @@
                       Editar jogo no catálogo
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setEditandoMeuLog(true)}
-                      className="px-4 py-2.5 bg-zl-accent hover:bg-zl-accent-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
-                    >
-                      {temMeuComentario ? 'Editar meu progresso e comentário' : 'Escrever comentário / Registrar progresso'}
-                    </button>
+                    <React.Fragment>
+                      <button
+                        type="button"
+                        onClick={() => setEditandoMeuLog(true)}
+                        className="px-4 py-2.5 bg-zl-accent hover:bg-zl-accent-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
+                      >
+                        {temMeuComentario ? 'Editar meu progresso e comentário' : 'Escrever comentário / Registrar progresso'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGerenciandoPlataformas(true)}
+                        className="px-4 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white text-sm font-semibold rounded-lg shadow-lg transition-colors"
+                      >
+                        {minhasPosses.length > 0 ? 'Gerenciar plataformas' : 'Adicionar à minha biblioteca'}
+                      </button>
+                    </React.Fragment>
                   )}
                 </div>
               </div>
@@ -5318,13 +6246,25 @@
 
           {editandoMeuLog && (
             <LogJogoModal
-              jogo={montarJogoParaLogModal(jogo, meuLog, null)}
+              jogo={montarJogoParaLogModal(jogo, meuLog, null, minhasPosses)}
               plataformas={plataformas}
               onSaved={() => {
                 setEditandoMeuLog(false);
                 carregarDados();
               }}
               onCancel={() => setEditandoMeuLog(false)}
+            />
+          )}
+
+          {gerenciandoPlataformas && (
+            <GerenciarPlataformasModal
+              jogo={Object.assign({}, jogo, { jogo_id: jogo.id, minhas_posses: minhasPosses })}
+              plataformas={plataformas}
+              onSaved={(dados) => {
+                setMinhasPosses(dados && Array.isArray(dados.posses) ? dados.posses : []);
+                setGerenciandoPlataformas(false);
+              }}
+              onCancel={() => setGerenciandoPlataformas(false)}
             />
           )}
         </div>

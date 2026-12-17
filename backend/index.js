@@ -504,7 +504,7 @@ app.get('/jogos/:id/comentarios', autenticar, async (req, res) => {
   }
 
   try {
-    const [jogoResult, comentariosResult, meuLogResult] = await Promise.all([
+    const [jogoResult, comentariosResult, meuLogResult, minhasPossesResult] = await Promise.all([
       db.query(
         `SELECT
            j.id,
@@ -569,6 +569,21 @@ app.get('/jogos/:id/comentarios', autenticar, async (req, res) => {
          WHERE l.jogo_id = $1 AND l.usuario_id = $2`,
         [jogoId, req.usuario.id]
       ),
+      db.query(
+        `SELECT
+           p.id AS posse_id,
+           p.plataforma_id,
+           pl.nome AS plataforma_nome,
+           p.midia_fisica,
+           p.data_aquisicao,
+           p.identificador_externo,
+           p.created_at
+         FROM posses p
+         JOIN plataformas pl ON pl.id = p.plataforma_id
+         WHERE p.jogo_id = $1 AND p.usuario_id = $2
+         ORDER BY pl.nome ASC`,
+        [jogoId, req.usuario.id]
+      ),
     ]);
 
     if (jogoResult.rows.length === 0) {
@@ -582,6 +597,7 @@ app.get('/jogos/:id/comentarios', autenticar, async (req, res) => {
         avatar_url: row.avatar_url || null,
       })),
       meu_log: meuLogResult.rows[0] || null,
+      minhas_posses: minhasPossesResult.rows,
     });
   } catch (err) {
     console.error('Erro ao buscar comentários do jogo:', err);
@@ -598,6 +614,129 @@ app.get('/plataformas', async (req, res) => {
   } catch (err) {
     console.error('Erro ao procurar plataformas:', err);
     res.status(500).json({ error: 'Erro ao procurar as plataformas.' });
+  }
+});
+
+// Sincroniza em uma única transação todas as posses do usuário para um jogo
+// (diff por plataforma_id): remove apenas as desmarcadas, atualiza apenas
+// midia_fisica/data_aquisicao nas mantidas (preservando identificador_externo
+// da Steam e created_at) e insere apenas as novas. Aceita array vazio para
+// remover o jogo de todas as plataformas da própria biblioteca.
+app.put('/posses/jogo/:jogo_id', autenticar, async (req, res) => {
+  const jogoId = parseInt(req.params.jogo_id, 10);
+  if (!Number.isInteger(jogoId) || jogoId <= 0) {
+    return res.status(400).json({ error: 'jogo_id inválido.' });
+  }
+
+  const { posses } = req.body || {};
+  if (!Array.isArray(posses)) {
+    return res.status(400).json({ error: 'O campo posses deve ser um array.' });
+  }
+
+  const vistos = new Set();
+  const itensNormalizados = [];
+  for (const item of posses) {
+    if (!item || typeof item !== 'object') {
+      return res.status(400).json({ error: 'Cada item de posses deve ser um objeto.' });
+    }
+    const rawPlat = item.plataforma_id;
+    const platId = (typeof rawPlat === 'number' || (typeof rawPlat === 'string' && rawPlat.trim() !== '')) ? Number(rawPlat) : NaN;
+    if (!Number.isInteger(platId) || platId <= 0) {
+      return res.status(400).json({ error: 'plataforma_id inválido em posses.' });
+    }
+    if (vistos.has(platId)) {
+      return res.status(400).json({ error: 'Não é permitido repetir a mesma plataforma.' });
+    }
+    if (item.midia_fisica !== undefined && typeof item.midia_fisica !== 'boolean') {
+      return res.status(400).json({ error: 'midia_fisica deve ser um valor booleano.' });
+    }
+    let dataVal = null;
+    if (item.data_aquisicao !== undefined && item.data_aquisicao !== null && item.data_aquisicao !== '') {
+      if (typeof item.data_aquisicao !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.data_aquisicao)) {
+        return res.status(400).json({ error: 'data_aquisicao deve estar no formato YYYY-MM-DD.' });
+      }
+      dataVal = item.data_aquisicao;
+    }
+    vistos.add(platId);
+    itensNormalizados.push({
+      plataforma_id: platId,
+      midia_fisica: item.midia_fisica === true,
+      data_aquisicao: dataVal,
+    });
+  }
+
+  const client = await db.getClient();
+  try {
+    await client.query('BEGIN');
+
+    const jogoRes = await client.query('SELECT id FROM jogos WHERE id = $1', [jogoId]);
+    if (jogoRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Jogo não encontrado.' });
+    }
+
+    const atuaisRes = await client.query(
+      'SELECT id, plataforma_id FROM posses WHERE usuario_id = $1 AND jogo_id = $2 FOR UPDATE',
+      [req.usuario.id, jogoId]
+    );
+    const existentesPorPlat = new Map(atuaisRes.rows.map((r) => [r.plataforma_id, r.id]));
+
+    const paraRemover = atuaisRes.rows
+      .map((r) => r.plataforma_id)
+      .filter((platId) => !vistos.has(platId));
+
+    if (paraRemover.length > 0) {
+      await client.query(
+        'DELETE FROM posses WHERE usuario_id = $1 AND jogo_id = $2 AND plataforma_id = ANY($3::int[])',
+        [req.usuario.id, jogoId, paraRemover]
+      );
+    }
+
+    for (const item of itensNormalizados) {
+      const posseExistenteId = existentesPorPlat.get(item.plataforma_id);
+      if (posseExistenteId) {
+        await client.query(
+          'UPDATE posses SET midia_fisica = $1, data_aquisicao = $2 WHERE id = $3',
+          [item.midia_fisica, item.data_aquisicao, posseExistenteId]
+        );
+      } else {
+        await client.query(
+          'INSERT INTO posses (usuario_id, jogo_id, plataforma_id, midia_fisica, data_aquisicao) VALUES ($1, $2, $3, $4, $5)',
+          [req.usuario.id, jogoId, item.plataforma_id, item.midia_fisica, item.data_aquisicao]
+        );
+      }
+    }
+
+    const finalRes = await client.query(
+      `SELECT
+         p.id AS posse_id,
+         p.plataforma_id,
+         pl.nome AS plataforma_nome,
+         p.midia_fisica,
+         p.data_aquisicao,
+         p.identificador_externo,
+         p.created_at
+       FROM posses p
+       JOIN plataformas pl ON pl.id = p.plataforma_id
+       WHERE p.usuario_id = $1 AND p.jogo_id = $2
+       ORDER BY pl.nome ASC`,
+      [req.usuario.id, jogoId]
+    );
+
+    await client.query('COMMIT');
+    res.status(200).json({ jogo_id: jogoId, posses: finalRes.rows });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23503') {
+      return res.status(400).json({ error: 'Plataforma inexistente.' });
+    }
+    if (err.code === '22007' || err.code === '22008') {
+      return res.status(400).json({ error: 'data_aquisicao inválida.' });
+    }
+    console.error('Erro ao sincronizar posses do jogo:', err);
+    res.status(500).json({ error: 'Erro ao atualizar as plataformas do jogo.' });
+  } finally {
+    client.release();
   }
 });
 
@@ -831,32 +970,16 @@ app.delete('/logs-jogo/:jogo_id', autenticar, async (req, res) => {
 // GET /jogos permanece intacto, servindo de busca do catálogo pro
 // autocomplete de "adicionar à biblioteca" (Fase 2d).
 //
-// A #20 mudou o que conta como um card. Antes era DISTINCT ON (jogo_id,
-// plataforma_id), o que só colapsava o caso estreito de eu e o familiar
-// termos o mesmo jogo na MESMA plataforma; em plataformas diferentes saíam
-// dois cards sem nenhuma indicação de que era o mesmo jogo. A regra agora:
+// Consolidação por `jogo_id` (1 card por jogo): prioriza posse própria (se eu
+// tiver 2+ plataformas, retorna 1 card com `minhas_posses` contendo todas as
+// minhas cópias ordenadas por nome, mantendo `posse_id`/campos legados da
+// primeira posse para retrocompatibilidade), senão 1 card do familiar, senão
+// `sem_posse = true` quando existir apenas `logs_jogo`.
 //
-//   um jogo aparece uma vez por plataforma que EU possuo; se eu não tenho
-//   nenhuma posse dele, aparece uma vez só.
-//
-// Consolidar por jogo_id puro (como o desenho original previa) juntaria
-// também as MINHAS duas posses do mesmo jogo em plataformas diferentes — e
-// aí o botão de excluir do card não teria como saber qual das duas remover.
-// Mantendo a granularidade por plataforma do lado de cá, todo card meu é uma
-// posse minha específica e `posse_id` continua não-ambíguo.
-//
-// Independente de quantos cards um jogo gere, cada um carrega `donos` com
-// TODAS as posses daquele jogo entre os membros efetivos — é o que alimenta o
-// selo "Ricardo + Larissa" e, na #21, o filtro de duplicados. Note que ter
-// mais de um dono não é o mesmo que ter mais de uma posse: minhas duas
-// plataformas são duas posses de uma pessoa só. Quem for decidir "isso está
-// duplicado na família" precisa contar usuario_id distintos, não o tamanho
-// do array.
-//
-// Com a #5 (logs_jogo), cada card traz também o log pessoal de quem está
-// logado (LEFT JOIN logs_jogo), e jogos que o usuário registrou no tracker
-// sem nenhuma posse na biblioteca efetiva entram via UNION ALL com
-// `sem_posse = true` e `posse_id = NULL`.
+// `donos` continua carregando TODAS as posses daquele jogo entre os membros
+// efetivos — alimenta o selo "Ricardo + Larissa", as plataformas quando o jogo
+// é só do familiar e o filtro "só duplicados" (#21, que conta usuario_id
+// distintos, não o tamanho do array).
 app.get('/biblioteca', autenticar, async (req, res) => {
   try {
     const result = await db.query(
@@ -868,6 +991,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                 p.jogo_id,
                 p.data_aquisicao,
                 p.midia_fisica,
+                p.identificador_externo,
                 p.created_at AS posse_created_at,
                 pl.id AS plataforma_id,
                 pl.nome AS plataforma_nome,
@@ -877,6 +1001,21 @@ app.get('/biblioteca', autenticar, async (req, res) => {
               JOIN usuarios u ON u.id = p.usuario_id
               JOIN plataformas pl ON pl.id = p.plataforma_id
             ),
+            minhas_posses_por_jogo AS (
+              SELECT
+                jogo_id,
+                jsonb_agg(jsonb_build_object(
+                  'posse_id', posse_id,
+                  'plataforma_id', plataforma_id,
+                  'plataforma_nome', plataforma_nome,
+                  'midia_fisica', midia_fisica,
+                  'data_aquisicao', data_aquisicao,
+                  'identificador_externo', identificador_externo
+                ) ORDER BY plataforma_nome ASC) AS minhas_posses
+              FROM posses_efetivas
+              WHERE usuario_id = $1
+              GROUP BY jogo_id
+            ),
             donos_por_jogo AS (
               SELECT
                 jogo_id,
@@ -884,6 +1023,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                   'usuario_id', usuario_id,
                   'username', username,
                   'posse_id', posse_id,
+                  'plataforma_id', plataforma_id,
                   'plataforma_nome', plataforma_nome,
                   'midia_fisica', midia_fisica
                 ) ORDER BY (usuario_id = $1) DESC, username, plataforma_nome) AS donos
@@ -894,8 +1034,12 @@ app.get('/biblioteca', autenticar, async (req, res) => {
               SELECT
                 posse_id, usuario_id, jogo_id, data_aquisicao, midia_fisica, posse_created_at,
                 plataforma_id, plataforma_nome, username, false AS sem_posse
-              FROM posses_efetivas
-              WHERE usuario_id = $1
+              FROM (
+                SELECT DISTINCT ON (jogo_id) *
+                FROM posses_efetivas
+                WHERE usuario_id = $1
+                ORDER BY jogo_id, plataforma_nome ASC
+              ) minhas_consolidadas
               UNION ALL
               SELECT
                 posse_id, usuario_id, jogo_id, data_aquisicao, midia_fisica, posse_created_at,
@@ -904,7 +1048,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
                 SELECT DISTINCT ON (jogo_id) *
                 FROM posses_efetivas
                 WHERE jogo_id NOT IN (SELECT jogo_id FROM posses_efetivas WHERE usuario_id = $1)
-                ORDER BY jogo_id, username, plataforma_nome
+                ORDER BY jogo_id, username, plataforma_nome ASC
               ) so_do_familiar
               UNION ALL
               SELECT
@@ -941,6 +1085,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
          j.rawg_id,
          j.hltb_id,
          CASE WHEN c.usuario_id = $1 THEN NULL ELSE c.username END AS origem_username,
+         COALESCE(mp.minhas_posses, '[]'::jsonb) AS minhas_posses,
          COALESCE(d.donos, '[]'::jsonb) AS donos,
          l.status AS log_status,
          l.nota::float AS log_nota,
@@ -954,6 +1099,7 @@ app.get('/biblioteca', autenticar, async (req, res) => {
          (SELECT count(*)::int FROM logs_jogo lc WHERE lc.jogo_id = j.id AND lc.comentarios IS NOT NULL AND btrim(lc.comentarios) <> '') AS total_comentarios
        FROM cartoes c
        JOIN jogos j ON j.id = c.jogo_id
+       LEFT JOIN minhas_posses_por_jogo mp ON mp.jogo_id = c.jogo_id
        LEFT JOIN donos_por_jogo d ON d.jogo_id = c.jogo_id
        LEFT JOIN logs_jogo l ON l.jogo_id = c.jogo_id AND l.usuario_id = $1
        LEFT JOIN plataformas pl_log ON pl_log.id = l.plataforma_id
@@ -1291,7 +1437,7 @@ app.get('/usuarios', autenticar, async (req, res) => {
         u.id,
         u.username,
         u.avatar_url,
-        (SELECT count(*)::int FROM posses p WHERE p.usuario_id = u.id) AS total_jogos,
+        (SELECT count(DISTINCT p.jogo_id)::int FROM posses p WHERE p.usuario_id = u.id) AS total_jogos,
         va.id AS va_id,
         va.status AS va_status,
         va.solicitante_id AS va_solicitante_id,
@@ -1395,7 +1541,7 @@ app.get('/usuarios/:username/perfil', autenticar, async (req, res) => {
     `;
 
     const [jogos, amigos, familia, vinculoAmizade, vinculoFamiliar] = await Promise.all([
-      db.query('SELECT count(*)::int AS n FROM posses WHERE usuario_id = $1', [dono.id]),
+      db.query('SELECT count(DISTINCT jogo_id)::int AS jogos, count(*)::int AS copias FROM posses WHERE usuario_id = $1', [dono.id]),
       db.query(
         `SELECT count(*)::int AS n FROM vinculos
          WHERE tipo = 'amizade' AND status = 'aceito' AND (solicitante_id = $1 OR destinatario_id = $1)`,
@@ -1415,7 +1561,7 @@ app.get('/usuarios/:username/perfil', autenticar, async (req, res) => {
       username: dono.username,
       bio: dono.bio,
       avatar_url: dono.avatar_url || null,
-      contadores: { jogos: jogos.rows[0].n, amigos: amigos.rows[0].n, familia: familia.rows[0].n },
+      contadores: { jogos: jogos.rows[0].jogos, copias: jogos.rows[0].copias, amigos: amigos.rows[0].n, familia: familia.rows[0].n },
       vinculo_amizade: vinculoAmizade.rows[0] || null,
       vinculo_familiar: vinculoFamiliar.rows[0] || null,
     });
@@ -1443,7 +1589,7 @@ app.get('/usuarios/:username/vinculos', autenticar, async (req, res) => {
          v.tipo,
          u.username,
          u.avatar_url,
-         (SELECT count(*)::int FROM posses p WHERE p.usuario_id = u.id) AS total_jogos
+         (SELECT count(DISTINCT p.jogo_id)::int FROM posses p WHERE p.usuario_id = u.id) AS total_jogos
        FROM vinculos v
        JOIN usuarios u ON u.id = CASE
          WHEN v.solicitante_id = $1 THEN v.destinatario_id
@@ -1528,23 +1674,47 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
       const result = await db.query(
         `WITH membros_dono AS (${membrosEfetivaSql(1)}),
               membros_eu AS (${membrosEfetivaSql(2)}),
-              biblioteca_dono AS (
-                SELECT p.jogo_id, p.plataforma_id, BOOL_OR(p.midia_fisica) AS midia_fisica
+              posses_dono AS (
+                SELECT p.jogo_id, p.plataforma_id, pl.nome AS plataforma_nome, BOOL_OR(p.midia_fisica) AS midia_fisica
                 FROM posses p
                 JOIN membros_dono m ON m.usuario_id = p.usuario_id
-                GROUP BY p.jogo_id, p.plataforma_id
+                JOIN plataformas pl ON pl.id = p.plataforma_id
+                GROUP BY p.jogo_id, p.plataforma_id, pl.nome
               ),
               biblioteca_eu AS (
-                SELECT DISTINCT p.jogo_id, p.plataforma_id FROM posses p
+                SELECT DISTINCT p.jogo_id
+                FROM posses p
                 JOIN membros_eu m ON m.usuario_id = p.usuario_id
+              ),
+              plataformas_por_jogo AS (
+                SELECT
+                  jogo_id,
+                  jsonb_agg(jsonb_build_object(
+                    'plataforma_id', plataforma_id,
+                    'plataforma_nome', plataforma_nome,
+                    'midia_fisica', midia_fisica
+                  ) ORDER BY plataforma_nome ASC) AS plataformas,
+                  BOOL_OR(midia_fisica) AS alguma_midia_fisica
+                FROM posses_dono
+                GROUP BY jogo_id
+              ),
+              itens_comum AS (
+                SELECT DISTINCT ON (pd.jogo_id)
+                  pd.jogo_id,
+                  pd.plataforma_id,
+                  pj.alguma_midia_fisica AS midia_fisica,
+                  pj.plataformas
+                FROM posses_dono pd
+                JOIN biblioteca_eu be ON be.jogo_id = pd.jogo_id
+                JOIN plataformas_por_jogo pj ON pj.jogo_id = pd.jogo_id
+                ORDER BY pd.jogo_id, pd.plataforma_nome ASC
               )
-         SELECT ${COLUNAS_JOGO_SQL}, bd.midia_fisica, false AS sem_posse
-         FROM biblioteca_dono bd
-         JOIN biblioteca_eu be ON be.jogo_id = bd.jogo_id AND be.plataforma_id = bd.plataforma_id
-         JOIN jogos j ON j.id = bd.jogo_id
-         JOIN plataformas pl ON pl.id = bd.plataforma_id
-         LEFT JOIN logs_jogo l ON l.jogo_id = bd.jogo_id AND l.usuario_id = $1
-         LEFT JOIN logs_jogo ml ON ml.jogo_id = bd.jogo_id AND ml.usuario_id = $2
+         SELECT ${COLUNAS_JOGO_SQL}, ic.midia_fisica, ic.plataformas, false AS sem_posse
+         FROM itens_comum ic
+         JOIN jogos j ON j.id = ic.jogo_id
+         JOIN plataformas pl ON pl.id = ic.plataforma_id
+         LEFT JOIN logs_jogo l ON l.jogo_id = ic.jogo_id AND l.usuario_id = $1
+         LEFT JOIN logs_jogo ml ON ml.jogo_id = ic.jogo_id AND ml.usuario_id = $2
          ORDER BY j.titulo ASC`,
         [donoId, req.usuario.id]
       );
@@ -1554,21 +1724,43 @@ app.get('/usuarios/:username/biblioteca', autenticar, async (req, res) => {
     const result = await db.query(
       `WITH membros AS (${membrosEfetivaSql(1)}),
             posses_dono AS (
-              SELECT p.jogo_id, p.plataforma_id, BOOL_OR(p.midia_fisica) AS midia_fisica
+              SELECT p.jogo_id, p.plataforma_id, pl.nome AS plataforma_nome, BOOL_OR(p.midia_fisica) AS midia_fisica
               FROM posses p
               JOIN membros m ON m.usuario_id = p.usuario_id
-              GROUP BY p.jogo_id, p.plataforma_id
+              JOIN plataformas pl ON pl.id = p.plataforma_id
+              GROUP BY p.jogo_id, p.plataforma_id, pl.nome
+            ),
+            plataformas_por_jogo AS (
+              SELECT
+                jogo_id,
+                jsonb_agg(jsonb_build_object(
+                  'plataforma_id', plataforma_id,
+                  'plataforma_nome', plataforma_nome,
+                  'midia_fisica', midia_fisica
+                ) ORDER BY plataforma_nome ASC) AS plataformas,
+                BOOL_OR(midia_fisica) AS alguma_midia_fisica
+              FROM posses_dono
+              GROUP BY jogo_id
             ),
             itens_perfil AS (
-              SELECT jogo_id, plataforma_id, midia_fisica, false AS sem_posse
-              FROM posses_dono
+              SELECT jogo_id, plataforma_id, midia_fisica, plataformas, false AS sem_posse
+              FROM (
+                SELECT DISTINCT ON (pd.jogo_id)
+                  pd.jogo_id,
+                  pd.plataforma_id,
+                  pj.alguma_midia_fisica AS midia_fisica,
+                  pj.plataformas
+                FROM posses_dono pd
+                JOIN plataformas_por_jogo pj ON pj.jogo_id = pd.jogo_id
+                ORDER BY pd.jogo_id, pd.plataforma_nome ASC
+              ) posses_consolidadas
               UNION ALL
-              SELECT l_only.jogo_id, l_only.plataforma_id, false AS midia_fisica, true AS sem_posse
+              SELECT l_only.jogo_id, l_only.plataforma_id, false AS midia_fisica, '[]'::jsonb AS plataformas, true AS sem_posse
               FROM logs_jogo l_only
               WHERE l_only.usuario_id = $1
                 AND l_only.jogo_id NOT IN (SELECT jogo_id FROM posses_dono)
             )
-       SELECT ${COLUNAS_JOGO_SQL}, ip.midia_fisica, ip.sem_posse
+       SELECT ${COLUNAS_JOGO_SQL}, ip.midia_fisica, ip.plataformas, ip.sem_posse
        FROM itens_perfil ip
        JOIN jogos j ON j.id = ip.jogo_id
        LEFT JOIN plataformas pl ON pl.id = ip.plataforma_id

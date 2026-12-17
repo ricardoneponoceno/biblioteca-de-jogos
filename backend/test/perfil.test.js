@@ -54,7 +54,52 @@ test('contadores (jogos/amigos/familia) batem com o estado real', async () => {
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.username, dono.username);
-  assert.deepEqual(body.contadores, { jogos: 2, amigos: 1, familia: 1 });
+  assert.deepEqual(body.contadores, { jogos: 2, copias: 2, amigos: 1, familia: 1 });
+});
+
+test('múltiplas plataformas do mesmo jogo contam como 1 jogo distinto (com copias separado) e consolidam no perfil sem vazar origem', async () => {
+  const eu = await app.criarUsuario('eu_mp');
+  const dono = await app.criarUsuario('dono_mp');
+  const familiar = await app.criarUsuario('fam_mp');
+  await app.criarVinculoAceito(dono.id, familiar.id, 'familiar');
+  await app.criarVinculoAceito(dono.id, eu.id, 'amizade');
+
+  const sw = await app.criarPlataforma('Switch-mp');
+  const steam = await app.criarPlataforma('Steam-mp');
+  const gog = await app.criarPlataforma('GOG-mp');
+  const bayo = await app.criarJogo('Bayonetta Perfil MP');
+
+  await app.criarPosse(dono.id, bayo, sw, { midia_fisica: true });
+  await app.criarPosse(dono.id, bayo, steam, { midia_fisica: false });
+  await app.criarPosse(familiar.id, bayo, gog, { midia_fisica: false });
+
+  const perfil = await (await get(`/usuarios/${dono.username}/perfil`, { token: eu.token })).json();
+  assert.equal(perfil.contadores.jogos, 1);
+  assert.equal(perfil.contadores.copias, 2);
+
+  const vinculos = await (await get(`/usuarios/${eu.username}/vinculos`, { token: eu.token })).json();
+  assert.equal(vinculos.amigos[0].total_jogos, 1);
+
+  const bib = await (await get(`/usuarios/${dono.username}/biblioteca`, { token: eu.token })).json();
+  assert.equal(bib.length, 1);
+  const item = bib[0];
+  assert.equal(item.midia_fisica, true);
+  assert.deepEqual(
+    item.plataformas.map((p) => ({ nome: p.plataforma_nome, fisica: p.midia_fisica })),
+    [
+      { nome: 'GOG-mp', fisica: false },
+      { nome: 'Steam-mp', fisica: false },
+      { nome: 'Switch-mp', fisica: true },
+    ]
+  );
+  for (const chave of Object.keys(item)) {
+    assert.doesNotMatch(chave.toLowerCase(), /usuario|dono|origem|posse_id/);
+  }
+  for (const p of item.plataformas) {
+    for (const chave of Object.keys(p)) {
+      assert.doesNotMatch(chave.toLowerCase(), /usuario|dono|origem|posse_id/);
+    }
+  }
 });
 
 test('biblioteca do perfil não revela de qual conta cada jogo veio (só a plataforma)', async () => {
@@ -112,7 +157,7 @@ test('?em_comum=true sem amizade -> 403', async () => {
   assert.equal(res.status, 403);
 });
 
-test('?em_comum=true com amizade cruza certo por (jogo, plataforma), considerando a biblioteca efetiva dos dois lados', async () => {
+test('?em_comum=true com amizade cruza por jogo_id em qualquer plataforma, considerando a biblioteca efetiva dos dois lados e consolidando em 1 card', async () => {
   const eu = await app.criarUsuario('eu7');
   const dono = await app.criarUsuario('dono7');
   const meuFamiliar = await app.criarUsuario('meuFamiliar7');
@@ -125,12 +170,13 @@ test('?em_comum=true com amizade cruza certo por (jogo, plataforma), considerand
   const soDono = await app.criarJogo('Jogo Só Do Dono 7');
   const plataformaDiferente = await app.criarJogo('Jogo Plataforma Diferente 7');
 
-  // "emComum" é jogável pelos dois: eu tenho via MEU familiar, dono tem direto.
+  // "emComum" é jogável pelos dois: eu tenho via MEU familiar, dono tem em 2 plataformas.
   await app.criarPosse(meuFamiliar.id, emComum, steam);
   await app.criarPosse(dono.id, emComum, steam);
+  await app.criarPosse(dono.id, emComum, epic);
   // "soDono" só o dono tem — não deve aparecer.
   await app.criarPosse(dono.id, soDono, steam);
-  // mesma pessoa (dono) tem o jogo, mas em plataforma diferente da minha — não bate.
+  // dono tem em Epic e eu em Steam — mesmo jogo_id, então também entra em comum.
   await app.criarPosse(dono.id, plataformaDiferente, epic);
   await app.criarPosse(eu.id, plataformaDiferente, steam);
 
@@ -138,7 +184,13 @@ test('?em_comum=true com amizade cruza certo por (jogo, plataforma), considerand
   assert.equal(res.status, 200);
   const lista = await res.json();
   const titulos = lista.map((j) => j.titulo).sort();
-  assert.deepEqual(titulos, ['Jogo Em Comum 7']);
+  assert.deepEqual(titulos, ['Jogo Em Comum 7', 'Jogo Plataforma Diferente 7']);
+
+  const itemDuplo = lista.find((j) => j.titulo === 'Jogo Em Comum 7');
+  assert.deepEqual(itemDuplo.plataformas.map((p) => p.plataforma_nome), ['Epic-perfil-7', 'Steam-perfil-7']);
+
+  const itemCross = lista.find((j) => j.titulo === 'Jogo Plataforma Diferente 7');
+  assert.deepEqual(itemCross.plataformas.map((p) => p.plataforma_nome), ['Epic-perfil-7']);
 });
 
 // Addendum (achado ao desenhar o botão de ação da 3c): o perfil precisa dizer

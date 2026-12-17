@@ -250,3 +250,25 @@ test('GET /usuarios/:username/biblioteca retorna meu_log_status do visitante (no
   const perfilConcluido = await (await get(`/usuarios/${dono.username}/biblioteca`, { token: visitante.token })).json();
   assert.equal(perfilConcluido[0].meu_log_status, 'concluido');
 });
+
+test('GET /jogos/:id/comentarios retorna minhas_posses apenas do usuário autenticado', async () => {
+  const eu = await app.criarUsuario('com_mp_eu');
+  const outro = await app.criarUsuario('com_mp_outro');
+  const sw = await app.criarPlataforma('Switch-com-mp');
+  const steam = await app.criarPlataforma('Steam-com-mp');
+  const gog = await app.criarPlataforma('GOG-com-mp');
+  const jogo = await app.criarJogo('Bayonetta Com MP');
+
+  await app.criarPosse(eu.id, jogo, sw, { midia_fisica: true });
+  await app.criarPosse(eu.id, jogo, steam, { midia_fisica: false });
+  await app.criarPosse(outro.id, jogo, gog, { midia_fisica: false });
+
+  const body = await (await get(`/jogos/${jogo}/comentarios`, { token: eu.token })).json();
+  assert.deepEqual(
+    body.minhas_posses.map((p) => ({ nome: p.plataforma_nome, fisica: p.midia_fisica })),
+    [
+      { nome: 'Steam-com-mp', fisica: false },
+      { nome: 'Switch-com-mp', fisica: true },
+    ]
+  );
+});

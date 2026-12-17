@@ -19,6 +19,7 @@ after(async () => {
 });
 
 const get = (path, opts) => authedFetch(app.baseUrl, path, { method: 'GET', ...opts });
+const put = (path, opts) => authedFetch(app.baseUrl, path, { method: 'PUT', ...opts });
 
 test('GET /biblioteca sem vínculo familiar mostra só as posses próprias', async () => {
   const eu = await app.criarUsuario('bib1');
@@ -128,27 +129,35 @@ test('GET /biblioteca: mesmo jogo em plataformas DIFERENTES por pessoa vira um c
   assert.equal(donos[0].usuario_id, eu.id, 'eu venho primeiro no array');
 });
 
-test('GET /biblioteca: as MINHAS duas plataformas continuam dois cards, cada um com sua posse', async () => {
+test('GET /biblioteca: as MINHAS duas plataformas consolidam em 1 card com minhas_posses detalhado', async () => {
   const eu = await app.criarUsuario('bib20b');
   const steam = await app.criarPlataforma('Steam-bib-20b');
   const gog = await app.criarPlataforma('GOG-bib-20b');
   const jogo = await app.criarJogo('Jogo Meu Em Duas 20b');
   const posseSteam = await app.criarPosse(eu.id, jogo, steam);
-  const posseGog = await app.criarPosse(eu.id, jogo, gog);
+  const posseGog = await app.criarPosse(eu.id, jogo, gog, { midia_fisica: true });
 
   const lista = await (await get('/biblioteca', { token: eu.token })).json();
 
-  // Consolidar por jogo_id puro juntaria as duas e o botão de excluir não
-  // saberia qual posse remover. Duas posses minhas = dois cards.
-  assert.equal(lista.length, 2);
-  assert.deepEqual(lista.map((j) => j.posse_id).sort(), [posseSteam.id, posseGog.id].sort());
+  assert.equal(lista.length, 1);
+  const card = lista[0];
+  // Primeira em ordem alfabética (GOG antes de Steam) como posse_id de compatibilidade
+  assert.equal(card.posse_id, posseGog.id);
+  assert.equal(card.plataforma_nome, 'GOG-bib-20b');
+  assert.equal(card.origem_username, null);
+  assert.equal(card.minhas_posses.length, 2);
+  assert.deepEqual(
+    card.minhas_posses.map((p) => ({ posse_id: p.posse_id, nome: p.plataforma_nome, fisica: p.midia_fisica })),
+    [
+      { posse_id: posseGog.id, nome: 'GOG-bib-20b', fisica: true },
+      { posse_id: posseSteam.id, nome: 'Steam-bib-20b', fisica: false },
+    ]
+  );
 
   // Sutileza que o filtro da #21 depende: são 2 posses, mas UMA pessoa só —
   // isso não é "duplicado na família".
-  for (const card of lista) {
-    assert.equal(card.donos.length, 2, 'as duas posses aparecem em donos');
-    assert.equal(new Set(card.donos.map((d) => d.usuario_id)).size, 1, 'mas é uma pessoa só');
-  }
+  assert.equal(card.donos.length, 2, 'as duas posses aparecem em donos');
+  assert.equal(new Set(card.donos.map((d) => d.usuario_id)).size, 1, 'mas é uma pessoa só');
 });
 
 test('GET /biblioteca: jogo que só o familiar tem, em duas plataformas, aparece uma vez só', async () => {
@@ -200,4 +209,82 @@ test('GET /biblioteca: donos não vaza posse de quem não é membro efetivo', as
   assert.equal(lista.length, 1);
   assert.equal(lista[0].donos.length, 1, 'só eu — nem o estranho nem o amigo entram');
   assert.equal(lista[0].donos[0].usuario_id, eu.id);
+});
+
+test('PUT /posses/jogo/:jogo_id exige auth, valida entrada e retorna 404 para jogo inexistente', async () => {
+  const eu = await app.criarUsuario('sync_val_eu');
+  const steam = await app.criarPlataforma('Steam-sync-val');
+  const jogo = await app.criarJogo('Jogo Sync Val');
+
+  assert.equal((await put(`/posses/jogo/${jogo}`, { body: { posses: [] } })).status, 401);
+  assert.equal((await put('/posses/jogo/abc', { token: eu.token, body: { posses: [] } })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: {} })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [{ plataforma_id: true }] } })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [{ plataforma_id: steam }, { plataforma_id: steam }] } })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [{ plataforma_id: steam, midia_fisica: 'sim' }] } })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [{ plataforma_id: steam, data_aquisicao: '17/12/2026' }] } })).status, 400);
+  assert.equal((await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [{ plataforma_id: 999999 }] } })).status, 400);
+  assert.equal((await put('/posses/jogo/999999', { token: eu.token, body: { posses: [{ plataforma_id: steam }] } })).status, 404);
+});
+
+test('PUT /posses/jogo/:jogo_id sincroniza via diff preservando identificador_externo, created_at, log e posses alheias', async () => {
+  const eu = await app.criarUsuario('sync_diff_eu');
+  const outro = await app.criarUsuario('sync_diff_outro');
+  const sw = await app.criarPlataforma('Switch-sync-diff');
+  const steam = await app.criarPlataforma('Steam-sync-diff');
+  const gog = await app.criarPlataforma('GOG-sync-diff');
+  const jogo = await app.criarJogo('Bayonetta Sync Diff');
+
+  const posseOutro = await app.criarPosse(outro.id, jogo, steam);
+  await put(`/logs-jogo/${jogo}`, { token: eu.token, body: { status: 'em_andamento', plataforma_id: sw } });
+
+  // 1. Insere Switch (física com data) + Steam (digital)
+  const r1 = await put(`/posses/jogo/${jogo}`, {
+    token: eu.token,
+    body: {
+      posses: [
+        { plataforma_id: sw, midia_fisica: true, data_aquisicao: '2026-07-19' },
+        { plataforma_id: steam, midia_fisica: false, data_aquisicao: null },
+      ],
+    },
+  });
+  assert.equal(r1.status, 200);
+  const b1 = await r1.json();
+  assert.equal(b1.jogo_id, jogo);
+  assert.equal(b1.posses.length, 2);
+  const steamAntes = b1.posses.find((p) => p.plataforma_id === steam);
+  assert.ok(steamAntes);
+
+  // Anexa identificador_externo (AppID Steam) na posse da Steam
+  await app.pool.query('UPDATE posses SET identificador_externo = $1 WHERE id = $2', ['460790', steamAntes.posse_id]);
+
+  // 2. Mantém Steam (atualizando data), remove Switch e adiciona GOG
+  const r2 = await put(`/posses/jogo/${jogo}`, {
+    token: eu.token,
+    body: {
+      posses: [
+        { plataforma_id: steam, midia_fisica: false, data_aquisicao: '2026-12-17' },
+        { plataforma_id: gog, midia_fisica: false },
+      ],
+    },
+  });
+  assert.equal(r2.status, 200);
+  const b2 = await r2.json();
+  assert.deepEqual(b2.posses.map((p) => p.plataforma_id).sort((a, b) => a - b), [steam, gog].sort((a, b) => a - b));
+  const steamDepois = b2.posses.find((p) => p.plataforma_id === steam);
+  assert.equal(steamDepois.posse_id, steamAntes.posse_id, 'posse mantida não deve ser recriada');
+  assert.equal(steamDepois.identificador_externo, '460790', 'identificador_externo da Steam deve ser preservado');
+  assert.equal(steamDepois.created_at, steamAntes.created_at, 'created_at deve ser preservado');
+  assert.ok(String(steamDepois.data_aquisicao).startsWith('2026-12-17'));
+
+  // 3. Array vazio remove todas as posses próprias sem afetar outro usuário nem logs_jogo
+  const r3 = await put(`/posses/jogo/${jogo}`, { token: eu.token, body: { posses: [] } });
+  assert.equal(r3.status, 200);
+  const b3 = await r3.json();
+  assert.deepEqual(b3.posses, []);
+
+  const outroCheck = await app.pool.query('SELECT id FROM posses WHERE id = $1', [posseOutro.id]);
+  assert.equal(outroCheck.rows.length, 1);
+  const logCheck = await app.pool.query('SELECT id FROM logs_jogo WHERE usuario_id = $1 AND jogo_id = $2', [eu.id, jogo]);
+  assert.equal(logCheck.rows.length, 1);
 });
