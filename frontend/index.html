@@ -183,6 +183,76 @@
       return `${partes[2]}/${partes[1]}/${partes[0]}`;
     }
 
+    const MESES_PT_BR = [
+      'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+    ];
+    const DIAS_SEMANA_PT_BR = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+    function ehDataCalendarioValida(ano, mes, dia) {
+      if (!Number.isInteger(ano) || !Number.isInteger(mes) || !Number.isInteger(dia)) return false;
+      if (ano < 1900 || ano > 2100 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return false;
+      const d = new Date(ano, mes - 1, dia);
+      return d.getFullYear() === ano && d.getMonth() === mes - 1 && d.getDate() === dia;
+    }
+
+    function parseDataBrParaIso(valor) {
+      if (!valor) return null;
+      const limpo = String(valor).trim();
+      const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(limpo);
+      if (!match) return null;
+      const dia = parseInt(match[1], 10);
+      const mes = parseInt(match[2], 10);
+      const ano = parseInt(match[3], 10);
+      if (!ehDataCalendarioValida(ano, mes, dia)) return null;
+      return `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+    }
+
+    function normalizarTextoDataColadaBr(texto) {
+      const limpo = String(texto || '').trim();
+      const matchIso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(limpo);
+      if (matchIso) {
+        return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
+      }
+      const matchBr = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(limpo);
+      if (matchBr) {
+        return `${matchBr[1].padStart(2, '0')}/${matchBr[2].padStart(2, '0')}/${matchBr[3]}`;
+      }
+      return null;
+    }
+
+    function formatarEntradaDataBr(valorBruto, valorAnterior) {
+      const texto = String(valorBruto || '');
+      const anterior = String(valorAnterior || '');
+      const textoTrim = texto.trim();
+
+      const matchIso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(textoTrim);
+      if (matchIso) {
+        return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
+      }
+
+      if (texto.length > anterior.length + 1) {
+        const normalizada = normalizarTextoDataColadaBr(textoTrim);
+        if (normalizada) return normalizada;
+      }
+
+      if (texto.length > anterior.length) {
+        const matchDiaUnico = /^(\d)\/$/.exec(texto);
+        if (matchDiaUnico) return `0${matchDiaUnico[1]}/`;
+        const matchDiaBarra = /^(\d{2})\/$/.exec(texto);
+        if (matchDiaBarra) return `${matchDiaBarra[1]}/`;
+        const matchMesUnico = /^(\d{2})\/(\d)\/$/.exec(texto);
+        if (matchMesUnico) return `${matchMesUnico[1]}/0${matchMesUnico[2]}/`;
+        const matchMesBarra = /^(\d{2})\/(\d{2})\/$/.exec(texto);
+        if (matchMesBarra) return `${matchMesBarra[1]}/${matchMesBarra[2]}/`;
+      }
+
+      const digitos = texto.replace(/\D/g, '').slice(0, 8);
+      if (digitos.length <= 2) return digitos;
+      if (digitos.length <= 4) return `${digitos.slice(0, 2)}/${digitos.slice(2)}`;
+      return `${digitos.slice(0, 2)}/${digitos.slice(2, 4)}/${digitos.slice(4, 8)}`;
+    }
+
     function obterMinhasPossesDoJogo(jogo) {
       if (!jogo || jogo.sem_posse) return [];
       if (Array.isArray(jogo.minhas_posses)) return jogo.minhas_posses;
@@ -2628,6 +2698,324 @@
       );
     }
 
+    // Campo de data no formato brasileiro (dd/mm/aaaa) independente do locale do navegador,
+    // combinando digitação com máscara e seletor de calendário em pt-BR via portal.
+    function DateInputBr({ id, value, onChange, disabled = false, hasError = false, placeholder = 'dd/mm/aaaa' }) {
+      const [aberto, setAberto] = useState(false);
+      const [tocado, setTocado] = useState(false);
+      const hoje = new Date();
+      const [mesVisivel, setMesVisivel] = useState(hoje.getMonth());
+      const [anoVisivel, setAnoVisivel] = useState(hoje.getFullYear());
+      const [popoverStyle, setPopoverStyle] = useState(null);
+      const containerRef = useRef(null);
+      const inputRef = useRef(null);
+      const popoverRef = useRef(null);
+
+      const valorTexto = value || '';
+      const isoAtual = parseDataBrParaIso(valorTexto);
+      const invalido = hasError || (tocado && Boolean(valorTexto.trim()) && !isoAtual);
+      const hojeIso = obterDataLocalHoje();
+
+      const atualizarPosicao = useCallback(() => {
+        if (!containerRef.current) return;
+        const rect = containerRef.current.getBoundingClientRect();
+        const larguraPopover = 272;
+        const alturaEstimada = 320;
+        const margem = 8;
+        const left = Math.min(
+          Math.max(margem, rect.left),
+          Math.max(margem, window.innerWidth - larguraPopover - margem)
+        );
+        const espacoAbaixo = window.innerHeight - rect.bottom;
+        if (espacoAbaixo >= alturaEstimada || espacoAbaixo >= rect.top) {
+          setPopoverStyle({ left: `${left}px`, top: `${Math.max(margem, rect.bottom + 6)}px` });
+        } else {
+          setPopoverStyle({ left: `${left}px`, bottom: `${Math.max(margem, window.innerHeight - rect.top + 6)}px` });
+        }
+      }, []);
+
+      const alternarCalendario = () => {
+        if (disabled) return;
+        if (aberto) {
+          setAberto(false);
+          return;
+        }
+        if (isoAtual) {
+          const partes = isoAtual.split('-');
+          setAnoVisivel(parseInt(partes[0], 10));
+          setMesVisivel(parseInt(partes[1], 10) - 1);
+        } else {
+          const agora = new Date();
+          setAnoVisivel(agora.getFullYear());
+          setMesVisivel(agora.getMonth());
+        }
+        atualizarPosicao();
+        setAberto(true);
+      };
+
+      useEffect(() => {
+        if (!aberto || !isoAtual) return;
+        const partes = isoAtual.split('-');
+        setAnoVisivel(parseInt(partes[0], 10));
+        setMesVisivel(parseInt(partes[1], 10) - 1);
+      }, [aberto, isoAtual]);
+
+      useEffect(() => {
+        if (!aberto) return;
+        const onMouseDown = (e) => {
+          const dentroInput = containerRef.current && containerRef.current.contains(e.target);
+          const dentroPopover = popoverRef.current && popoverRef.current.contains(e.target);
+          if (!dentroInput && !dentroPopover) {
+            setAberto(false);
+          }
+        };
+        const onKeyDown = (e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            setAberto(false);
+            if (inputRef.current) inputRef.current.focus();
+          }
+        };
+        const onReposicionar = (e) => {
+          if (e && e.type === 'scroll' && popoverRef.current && popoverRef.current.contains(e.target)) {
+            return;
+          }
+          atualizarPosicao();
+        };
+        document.addEventListener('mousedown', onMouseDown);
+        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('resize', onReposicionar);
+        window.addEventListener('scroll', onReposicionar, true);
+        return () => {
+          document.removeEventListener('mousedown', onMouseDown);
+          document.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('resize', onReposicionar);
+          window.removeEventListener('scroll', onReposicionar, true);
+        };
+      }, [aberto, atualizarPosicao]);
+
+      const handleInputChange = (e) => {
+        const formatado = formatarEntradaDataBr(e.target.value, valorTexto);
+        onChange(formatado);
+        if (!formatado) setTocado(false);
+      };
+
+      const handlePaste = (e) => {
+        const colado = e.clipboardData ? e.clipboardData.getData('text') : '';
+        const normalizada = normalizarTextoDataColadaBr(colado);
+        if (normalizada) {
+          e.preventDefault();
+          onChange(normalizada);
+          setTocado(true);
+        }
+      };
+
+      const irMesAnterior = () => {
+        if (mesVisivel === 0) {
+          if (anoVisivel > 1900) {
+            setAnoVisivel(anoVisivel - 1);
+            setMesVisivel(11);
+          }
+        } else {
+          setMesVisivel(mesVisivel - 1);
+        }
+      };
+
+      const irProximoMes = () => {
+        if (mesVisivel === 11) {
+          if (anoVisivel < 2100) {
+            setAnoVisivel(anoVisivel + 1);
+            setMesVisivel(0);
+          }
+        } else {
+          setMesVisivel(mesVisivel + 1);
+        }
+      };
+
+      const selecionarDia = (dia) => {
+        const dd = String(dia).padStart(2, '0');
+        const mm = String(mesVisivel + 1).padStart(2, '0');
+        const aaaa = String(anoVisivel).padStart(4, '0');
+        onChange(`${dd}/${mm}/${aaaa}`);
+        setTocado(true);
+        setAberto(false);
+      };
+
+      const selecionarHoje = () => {
+        onChange(formatarDataBr(obterDataLocalHoje()));
+        setTocado(true);
+        setAberto(false);
+      };
+
+      const limparData = () => {
+        onChange('');
+        setTocado(false);
+        setAberto(false);
+      };
+
+      const anoAtual = new Date().getFullYear();
+      const anoMin = Math.min(1970, anoVisivel);
+      const anoMax = Math.max(anoAtual + 5, anoVisivel);
+      const opcoesAno = [];
+      for (let a = anoMax; a >= anoMin; a--) {
+        opcoesAno.push(a);
+      }
+
+      const primeiroDiaSemana = new Date(anoVisivel, mesVisivel, 1).getDay();
+      const diasNoMes = new Date(anoVisivel, mesVisivel + 1, 0).getDate();
+      const celulas = [];
+      for (let i = 0; i < primeiroDiaSemana; i++) {
+        celulas.push(null);
+      }
+      for (let d = 1; d <= diasNoMes; d++) {
+        celulas.push(d);
+      }
+
+      const popover = aberto && popoverStyle && typeof document !== 'undefined'
+        ? ReactDOM.createPortal(
+          <div
+            ref={popoverRef}
+            style={Object.assign({ position: 'fixed', zIndex: 70, width: '272px' }, popoverStyle)}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-zl-surface text-zl-text border border-white/15 rounded-xl shadow-2xl p-3 select-none"
+          >
+            <div className="flex items-center justify-between gap-1.5 mb-2.5">
+              <button
+                type="button"
+                onClick={irMesAnterior}
+                aria-label="Mês anterior"
+                className="w-7 h-7 rounded-lg hover:bg-white/10 text-zl-muted hover:text-zl-text flex items-center justify-center text-base leading-none transition-colors"
+              >
+                &lsaquo;
+              </button>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <select
+                  aria-label="Mês"
+                  value={mesVisivel}
+                  onChange={(e) => setMesVisivel(parseInt(e.target.value, 10))}
+                  className="bg-zl-bg text-zl-text text-xs font-semibold rounded-md border border-white/15 px-1.5 py-1 outline-none focus:border-zl-brand"
+                >
+                  {MESES_PT_BR.map((nome, idx) => (
+                    <option key={nome} value={idx}>{nome}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Ano"
+                  value={anoVisivel}
+                  onChange={(e) => setAnoVisivel(parseInt(e.target.value, 10))}
+                  className="bg-zl-bg text-zl-text text-xs font-semibold rounded-md border border-white/15 px-1.5 py-1 outline-none focus:border-zl-brand"
+                >
+                  {opcoesAno.map((ano) => (
+                    <option key={ano} value={ano}>{ano}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={irProximoMes}
+                aria-label="Próximo mês"
+                className="w-7 h-7 rounded-lg hover:bg-white/10 text-zl-muted hover:text-zl-text flex items-center justify-center text-base leading-none transition-colors"
+              >
+                &rsaquo;
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-0.5 text-center mb-1">
+              {DIAS_SEMANA_PT_BR.map((diaSemana) => (
+                <div key={diaSemana} className="text-[11px] font-semibold text-zl-muted py-1">
+                  {diaSemana}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-0.5 text-center">
+              {celulas.map((dia, idx) => {
+                if (dia === null) {
+                  return <div key={`vazio-${idx}`} className="h-8" />;
+                }
+                const isoDia = `${String(anoVisivel).padStart(4, '0')}-${String(mesVisivel + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+                const selecionado = isoAtual === isoDia;
+                const ehHoje = hojeIso === isoDia;
+                return (
+                  <button
+                    key={isoDia}
+                    type="button"
+                    onClick={() => selecionarDia(dia)}
+                    className={`h-8 rounded-lg text-xs transition-colors ${
+                      selecionado
+                        ? 'bg-zl-brand text-white font-bold shadow'
+                        : ehHoje
+                          ? 'ring-1 ring-zl-accent/70 text-zl-accent font-semibold hover:bg-white/10'
+                          : 'text-zl-text hover:bg-white/10'
+                    }`}
+                  >
+                    {dia}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between pt-2.5 mt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={limparData}
+                className="text-xs font-medium text-zl-muted hover:text-zl-text px-2 py-1 rounded hover:bg-white/5 transition-colors"
+              >
+                Limpar
+              </button>
+              <button
+                type="button"
+                onClick={selecionarHoje}
+                className="text-xs font-semibold text-zl-accent hover:text-zl-accent-hover px-2 py-1 rounded hover:bg-zl-accent/10 transition-colors"
+              >
+                Hoje
+              </button>
+            </div>
+          </div>,
+          document.body
+        )
+        : null;
+
+      return (
+        <div ref={containerRef} className="relative">
+          <input
+            ref={inputRef}
+            id={id}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            disabled={disabled}
+            value={valorTexto}
+            onChange={handleInputChange}
+            onPaste={handlePaste}
+            onBlur={() => setTocado(true)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && aberto) setAberto(false); }}
+            placeholder={placeholder}
+            aria-invalid={invalido ? 'true' : 'false'}
+            className={`w-full p-2.5 pr-10 bg-zl-bg rounded-lg border outline-none text-zl-text placeholder:text-zl-muted/60 disabled:opacity-50 ${
+              invalido
+                ? 'border-red-500/80 focus:border-red-400'
+                : 'border-white/15 focus:border-zl-brand'
+            }`}
+          />
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={alternarCalendario}
+            aria-label="Abrir calendário"
+            aria-expanded={aberto}
+            title="Selecionar no calendário"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-zl-muted hover:text-zl-text hover:bg-white/10 transition-colors disabled:opacity-50"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+          </button>
+          {popover}
+        </div>
+      );
+    }
+
     // Issue #5: Modal estilo Yamtrack para registrar/editar Status, Nota (0–10),
     // Progresso (Horas/Minutos), Data de Início, Data de Término, Plataforma e Comentários.
     function LogJogoModal({ jogo, plataformas, onSaved, onCancel }) {
@@ -2647,11 +3035,13 @@
         jogo.log_progresso_minutos ? String(jogo.log_progresso_minutos % 60) : ''
       );
       const [dataInicio, setDataInicio] = useState(
-        jogo.log_data_inicio ? String(jogo.log_data_inicio).split('T')[0] : ''
+        formatarDataBr(jogo.log_data_inicio)
       );
       const [dataTermino, setDataTermino] = useState(
-        jogo.log_data_termino ? String(jogo.log_data_termino).split('T')[0] : ''
+        formatarDataBr(jogo.log_data_termino)
       );
+      const [erroDataInicio, setErroDataInicio] = useState(false);
+      const [erroDataTermino, setErroDataTermino] = useState(false);
       const [comentarios, setComentarios] = useState(jogo.log_comentarios || '');
       const possesProprias = React.useMemo(() => obterMinhasPossesDoJogo(jogo), [jogo]);
       const idsPossuidos = React.useMemo(
@@ -2673,6 +3063,25 @@
       const handleSubmit = async (e) => {
         e.preventDefault();
         setErro('');
+        setErroDataInicio(false);
+        setErroDataTermino(false);
+
+        const dataInicioTrim = dataInicio.trim();
+        const dataInicioIso = dataInicioTrim ? parseDataBrParaIso(dataInicioTrim) : null;
+        if (dataInicioTrim && !dataInicioIso) {
+          setErroDataInicio(true);
+          setErro('Data de Início inválida. Use o formato dd/mm/aaaa.');
+          return;
+        }
+
+        const dataTerminoTrim = dataTermino.trim();
+        const dataTerminoIso = dataTerminoTrim ? parseDataBrParaIso(dataTerminoTrim) : null;
+        if (dataTerminoTrim && !dataTerminoIso) {
+          setErroDataTermino(true);
+          setErro('Data de Término inválida. Use o formato dd/mm/aaaa.');
+          return;
+        }
+
         setSalvando(true);
         try {
           const h = horas !== '' ? parseInt(horas, 10) || 0 : 0;
@@ -2684,8 +3093,8 @@
             plataforma_id: plataformaId ? parseInt(plataformaId, 10) : null,
             nota: nota !== '' ? parseFloat(nota) : null,
             progresso_minutos: progressoMinutos,
-            data_inicio: dataInicio || null,
-            data_termino: dataTermino || null,
+            data_inicio: dataInicioIso,
+            data_termino: dataTerminoIso,
             comentarios: comentarios.trim() || null,
           });
           onSaved();
@@ -2818,22 +3227,24 @@
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-zl-muted">Data de Início</label>
-                  <input
-                    type="date"
+                  <label htmlFor="log-data-inicio" className="block text-sm font-semibold text-zl-muted">Data de Início</label>
+                  <DateInputBr
+                    id="log-data-inicio"
                     value={dataInicio}
-                    onChange={(e) => setDataInicio(e.target.value)}
-                    className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text"
+                    onChange={(v) => { setDataInicio(v); if (erroDataInicio) setErroDataInicio(false); }}
+                    hasError={erroDataInicio}
+                    disabled={salvando || removendo}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-sm font-semibold text-zl-muted">Data de Término</label>
-                  <input
-                    type="date"
+                  <label htmlFor="log-data-termino" className="block text-sm font-semibold text-zl-muted">Data de Término</label>
+                  <DateInputBr
+                    id="log-data-termino"
                     value={dataTermino}
-                    onChange={(e) => setDataTermino(e.target.value)}
-                    className="w-full p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text"
+                    onChange={(v) => { setDataTermino(v); if (erroDataTermino) setErroDataTermino(false); }}
+                    hasError={erroDataTermino}
+                    disabled={salvando || removendo}
                   />
                 </div>
               </div>
