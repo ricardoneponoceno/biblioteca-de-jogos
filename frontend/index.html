@@ -154,12 +154,12 @@
       ? API_BASE_URL 
       : (isLocalNetwork ? `${window.location.protocol}//${hostname}:3000` : 'https://api.laricks.com.br');
     
-    const PLATAFORMAS = ['Amazon Games', 'Arcade', 'Dreamcast', 'EA App', 'EPIC', 'Game Boy / GBC', 'Game Boy Advance', 'Game Gear', 'GameCube', 'GOG', 'Master System', 'Mega Drive', 'Mídia física', 'NES', 'Nintendo 3DS', 'Nintendo 64', 'Nintendo DS', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online', 'Nintendo Wii', 'Nintendo Wii U', 'PC', 'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PS Vita', 'PSP', 'Sega Saturn', 'SNES', 'Steam', 'Ubisoft', 'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S'];
+    const PLATAFORMAS = ['Amazon Games', 'Arcade', 'Battle.net', 'Dreamcast', 'EA App', 'EPIC', 'Game Boy / GBC', 'Game Boy Advance', 'Game Gear', 'GameCube', 'GOG', 'Master System', 'Mega Drive', 'Microsoft Store', 'Mídia física', 'NES', 'Nintendo 3DS', 'Nintendo 64', 'Nintendo DS', 'Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Switch Online', 'Nintendo Wii', 'Nintendo Wii U', 'PC', 'PlayStation', 'PlayStation 2', 'PlayStation 3', 'PlayStation 4', 'PlayStation 5', 'PlayStation Plus', 'PS Vita', 'PSP', 'Sega Saturn', 'SNES', 'Steam', 'Ubisoft', 'Xbox', 'Xbox 360', 'Xbox Game Pass', 'Xbox One', 'Xbox Series X/S'];
 
     // Agrupamento usado no seletor híbrido de múltiplas plataformas (Opção A).
     // Qualquer plataforma nova do banco que não conste aqui cai em "Outros".
     const GRUPOS_PLATAFORMAS = [
-      { id: 'pc', label: 'PC e Lojas', itens: ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'EA App', 'Ubisoft', 'PC'] },
+      { id: 'pc', label: 'PC e Lojas', itens: ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'EA App', 'Ubisoft', 'Battle.net', 'Microsoft Store', 'PC'] },
       { id: 'subs', label: 'Assinaturas', itens: ['Xbox Game Pass', 'PlayStation Plus', 'Nintendo Switch Online'] },
       { id: 'nintendo', label: 'Nintendo', itens: ['Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Wii U', 'Nintendo Wii', 'GameCube', 'Nintendo 64', 'SNES', 'NES', 'Nintendo 3DS', 'Nintendo DS', 'Game Boy Advance', 'Game Boy / GBC'] },
       { id: 'playstation', label: 'PlayStation', itens: ['PlayStation 5', 'PlayStation 4', 'PlayStation 3', 'PlayStation 2', 'PlayStation', 'PS Vita', 'PSP'] },

@@ -356,3 +356,58 @@ test('Migration 0016 consolida cenário legado de produção preservando víncul
   assert.equal(porId[jWii], 'Nintendo Wii');
   assert.equal(porId[jWiiU], 'Nintendo Wii U');
 });
+
+test('Migration 0017 expõe "Battle.net" e "Microsoft Store" em GET /plataformas e permite posse e log sem posse', async () => {
+  const platRes = await get('/plataformas');
+  assert.equal(platRes.status, 200);
+  const plataformas = await platRes.json();
+  const battleNet = plataformas.find((p) => p.nome === 'Battle.net');
+  const msStore = plataformas.find((p) => p.nome === 'Microsoft Store');
+  assert.ok(battleNet, 'GET /plataformas deve conter "Battle.net"');
+  assert.ok(msStore, 'GET /plataformas deve conter "Microsoft Store"');
+
+  // Reaplicação da migration 0017 deve ser idempotente
+  const sql0017 = fs.readFileSync(
+    path.join(__dirname, '..', 'db', 'migrations', '0017_plataformas_microsoft_battlenet.sql'),
+    'utf8'
+  );
+  await app.pool.query(sql0017);
+
+  const eu = await app.criarUsuario('log_ms_bnet_17');
+  const jogoBnet = await app.criarJogo('Diablo II: Resurrected');
+  const jogoMs = await app.criarJogo('Forza Horizon 5');
+
+  const posseRes = await post('/posses', {
+    token: eu.token,
+    body: {
+      jogo_id: jogoBnet,
+      plataforma_id: battleNet.id,
+      midia_fisica: false,
+    },
+  });
+  assert.equal(posseRes.status, 201);
+
+  const putRes = await put(`/logs-jogo/${jogoMs}`, {
+    token: eu.token,
+    body: {
+      status: 'concluido',
+      plataforma_id: msStore.id,
+      nota: 9.0,
+    },
+  });
+  assert.equal(putRes.status, 200);
+
+  const lista = await (await get('/biblioteca', { token: eu.token })).json();
+  assert.equal(lista.length, 2);
+
+  const itemBnet = lista.find((j) => j.jogo_id === jogoBnet);
+  assert.ok(itemBnet);
+  assert.equal(itemBnet.sem_posse, false);
+  assert.equal(itemBnet.plataforma_nome, 'Battle.net');
+
+  const itemMs = lista.find((j) => j.jogo_id === jogoMs);
+  assert.ok(itemMs);
+  assert.equal(itemMs.sem_posse, true);
+  assert.equal(itemMs.plataforma_nome, 'Microsoft Store');
+  assert.equal(itemMs.log_plataforma_nome, 'Microsoft Store');
+});
