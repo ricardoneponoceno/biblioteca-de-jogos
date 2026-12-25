@@ -159,7 +159,7 @@
     // Agrupamento usado no seletor híbrido de múltiplas plataformas (Opção A).
     // Qualquer plataforma nova do banco que não conste aqui cai em "Outros".
     const GRUPOS_PLATAFORMAS = [
-      { id: 'pc', label: 'PC e Lojas', itens: ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'EA App', 'Ubisoft', 'Battle.net', 'Microsoft Store', 'PC'] },
+      { id: 'pc', label: 'PC e Lojas', itens: ['Steam', 'EPIC', 'GOG', 'Amazon Games', 'EA App', 'Ubisoft', 'Battle.net', 'Microsoft Store', 'PC'] },
       { id: 'subs', label: 'Assinaturas', itens: ['Xbox Game Pass', 'PlayStation Plus', 'Nintendo Switch Online'] },
       { id: 'nintendo', label: 'Nintendo', itens: ['Nintendo Switch', 'Nintendo Switch 2', 'Nintendo Wii U', 'Nintendo Wii', 'GameCube', 'Nintendo 64', 'SNES', 'NES', 'Nintendo 3DS', 'Nintendo DS', 'Game Boy Advance', 'Game Boy / GBC'] },
       { id: 'playstation', label: 'PlayStation', itens: ['PlayStation 5', 'PlayStation 4', 'PlayStation 3', 'PlayStation 2', 'PlayStation', 'PS Vita', 'PSP'] },
@@ -168,7 +168,7 @@
       { id: 'outros', label: 'Outros', itens: ['Arcade', 'Mídia física'] },
     ];
 
-    const PLATAFORMAS_POPULARES_PADRAO = ['Steam', 'EPIC', 'Epic', 'GOG', 'Amazon Games', 'Nintendo Switch', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X/S', 'PC'];
+    const PLATAFORMAS_POPULARES_PADRAO = ['Steam', 'EPIC', 'GOG', 'Amazon Games', 'Nintendo Switch', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X/S', 'PC'];
 
     function normalizarDataInput(valor) {
       if (!valor) return '';
@@ -843,11 +843,13 @@
 
     function CapaImportacao({ item, alt, placeholder, hoverScale }) {
       const [etapa, setEtapa] = useState('inicial');
+      const [ehHorizontalNatural, setEhHorizontalNatural] = useState(false);
       const urlInicial = (item && item.capa) || '';
       const identificador = (item && item.identificador_externo) || '';
 
       useEffect(() => {
         setEtapa('inicial');
+        setEhHorizontalNatural(false);
       }, [urlInicial, identificador]);
 
       const urlHeaderFallback = obterSteamHeaderFallbackUrl(item);
@@ -858,7 +860,15 @@
         srcAtual = urlHeaderFallback || placeholder;
       }
 
+      const handleLoad = (e) => {
+        const img = e && e.currentTarget;
+        if (img && img.naturalWidth && img.naturalHeight && img.naturalWidth > img.naturalHeight * 1.15) {
+          setEhHorizontalNatural(true);
+        }
+      };
+
       const handleError = () => {
+        setEhHorizontalNatural(false);
         if (etapa === 'inicial') {
           if (urlHeaderFallback && urlHeaderFallback !== urlInicial) {
             setEtapa('header');
@@ -870,7 +880,10 @@
         }
       };
 
-      const usarModoSemCorte = etapa !== 'placeholder' && srcAtual !== placeholder && ehCapaHorizontalSteam(srcAtual);
+      const usarModoSemCorte =
+        etapa !== 'placeholder' &&
+        srcAtual !== placeholder &&
+        (ehCapaHorizontalSteam(srcAtual) || ehHorizontalNatural);
       const scaleClass = hoverScale ? 'transition-transform duration-500 group-hover:scale-105' : '';
 
       if (usarModoSemCorte) {
@@ -886,6 +899,7 @@
             <img
               src={srcAtual}
               alt={alt}
+              onLoad={handleLoad}
               onError={handleError}
               className={`relative w-full h-full object-contain drop-shadow-md ${scaleClass}`}
             />
@@ -897,6 +911,7 @@
         <img
           src={srcAtual}
           alt={alt}
+          onLoad={handleLoad}
           onError={handleError}
           className={`w-full h-full object-cover ${scaleClass}`}
         />
@@ -1017,8 +1032,15 @@
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-zl-bg via-transparent to-transparent opacity-65 pointer-events-none"></div>
 
-            {/* Topo Esquerdo (Yamtrack): Data de finalização se Concluído + preenchida; senão badge de Status */}
-            {jogo.log_status === 'concluido' && dataTerminoFormatada ? (
+            {/* Topo Esquerdo: na fila de importação exibe selo da loja; na biblioteca exibe status/conclusão (Yamtrack) */}
+            {modoImportacao && plataformaExibida ? (
+              <div
+                className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 px-2 py-0.5 rounded-md bg-zl-bg/90 text-zl-text border border-white/20 backdrop-blur-sm shadow-lg text-[10px] sm:text-xs font-bold uppercase tracking-wide"
+                title={jogo.data_aquisicao ? `${plataformaExibida} • Adquirido em ${formatarDataBr(jogo.data_aquisicao)}` : `Pendente de importação (${plataformaExibida})`}
+              >
+                {plataformaExibida}
+              </div>
+            ) : jogo.log_status === 'concluido' && dataTerminoFormatada ? (
               <div
                 className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 px-2 py-0.5 rounded-md bg-zl-accent text-white border border-emerald-300/40 backdrop-blur-sm shadow-lg text-[10px] sm:text-xs font-bold flex items-center gap-1"
                 title={`Concluído em ${dataTerminoFormatada}`}
@@ -1278,10 +1300,11 @@
       const [formData, setFormData] = useState(emptyForm);
       const titleInputRef = useRef(null);
 
-      // Origens de capa disponíveis no seletor visual (Steam / Atual / RAWG / HLTB).
-      // Em cadastro vindo de "Pendentes de Importação", pré-preenche com a capa da
-      // Steam e faz fallback automático para header.jpg caso a arte vertical dê 404.
+      // Origens de capa disponíveis no seletor visual (Loja [Steam/EPIC] / Atual / RAWG / HLTB).
+      // Em cadastro vindo de "Pendentes de Importação", pré-preenche com a capa da loja
+      // (com fallback automático para header.jpg quando for Steam e a arte vertical der 404).
       const capaInicialLimpa = (capaInicial || '').trim();
+      const rotuloCapaLoja = (plataformaInicial && String(plataformaInicial).trim()) || 'Steam';
       const capaSteamHeaderFallback = !jogo
         ? obterSteamHeaderFallbackUrl({
             capa: capaInicialLimpa,
@@ -1299,10 +1322,11 @@
         if (capaSteamInicial) {
           return {
             steam: {
-              label: 'Steam',
+              label: rotuloCapaLoja,
               url: capaSteamInicial,
               status: 'ok',
               etapaFallback: capaInicialLimpa ? 'inicial' : 'header',
+              horizontalDetectada: false,
             },
           };
         }
@@ -1625,7 +1649,7 @@
                         {listaOpcoesCapa.map((op) => {
                           const indisponivel = op.status === 'indisponivel';
                           const ativa = !indisponivel && capaAtualTrim !== '' && capaAtualTrim === op.url;
-                          const ehHorizontal = op.key === 'steam' && !indisponivel && ehCapaHorizontalSteam(op.url);
+                          const ehHorizontal = op.key === 'steam' && !indisponivel && (ehCapaHorizontalSteam(op.url) || Boolean(op.horizontalDetectada));
                           const rotuloOrigem = op.key === 'atual'
                             ? 'capa atual'
                             : (op.key === 'hltb' ? 'capa do HLTB' : `capa da ${op.label}`);
@@ -1659,6 +1683,18 @@
                                     key={op.url}
                                     src={op.url}
                                     alt={`Capa ${op.label}`}
+                                    onLoad={(e) => {
+                                      if (op.key !== 'steam') return;
+                                      const img = e && e.currentTarget;
+                                      if (img && img.naturalWidth && img.naturalHeight && img.naturalWidth > img.naturalHeight * 1.15) {
+                                        setCapaOpcoes((prev) => {
+                                          if (!prev.steam || prev.steam.url !== op.url || prev.steam.horizontalDetectada) return prev;
+                                          return Object.assign({}, prev, {
+                                            steam: Object.assign({}, prev.steam, { horizontalDetectada: true }),
+                                          });
+                                        });
+                                      }
+                                    }}
                                     onError={() => handleCoverOptionError(op.key, op.url)}
                                     className="w-full h-full object-cover"
                                   />
@@ -1851,7 +1887,7 @@
     // pelo fluxo de adicionar posse quanto pela resolução de importações
     // pendentes (Fase 4f da #4). Self-contained: gerencia sua própria busca,
     // só avisa o pai via onSelect quando um candidato é escolhido.
-    function BuscaJogoExistente({ onSelect, queryInicial, onQueryChange, plataformaIdVinculo, identificadorExternoVinculo }) {
+    function BuscaJogoExistente({ onSelect, queryInicial, onQueryChange, plataformaIdVinculo, plataformaNomeVinculo, identificadorExternoVinculo }) {
       const [query, setQuery] = useState(queryInicial || '');
       const [results, setResults] = useState([]);
       const [searching, setSearching] = useState(false);
@@ -1934,7 +1970,8 @@
           <div className="space-y-2">
             {results.map((j) => {
               const anoExibido = j.lancamento ? String(j.lancamento).slice(0, 4) : 'sem data';
-              const ehVinculo = Boolean(j.vinculo_steam_conhecido);
+              const ehVinculo = Boolean(j.vinculo_externo_conhecido || j.vinculo_steam_conhecido);
+              const rotuloLojaVinculo = (plataformaNomeVinculo && String(plataformaNomeVinculo).trim()) || 'Steam';
               return (
                 <button
                   type="button"
@@ -1952,7 +1989,7 @@
                       <span className="text-sm text-zl-text truncate">{j.titulo}</span>
                       {ehVinculo && (
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 flex-shrink-0">
-                          Vínculo Steam conhecido
+                          Vínculo {rotuloLojaVinculo} conhecido
                         </span>
                       )}
                     </div>
@@ -3634,217 +3671,461 @@
       );
     }
 
-    // Vincula (aceitando SteamID64, /profiles/... ou /id/...) e importa da Steam
-    // em um fluxo unificado, exibindo o resumo de jogos adicionados automaticamente
-    // (match seguro com o catálogo global) e pendentes de revisão.
-    function ImportarSteamModal({ onClose, plataformaId, onImportado, onRevisarPendentes, isAdmin }) {
-      const [contaAtual, setContaAtual] = useState(null);
-      const [carregando, setCarregando] = useState(true);
+    const DEFAULT_EPIC_AUTH_URL = 'https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode';
+
+    // Modal unificado de importação por plataforma (Issue #4 — Steam e EPIC):
+    // - Aba Steam: vincula SteamID64 / URL /profiles/ ou /id/ e importa com match automático.
+    // - Aba EPIC: fluxo via authorizationCode descartável (token 100% efêmero em memória,
+    //   filtro automático de jogos base, preenchimento de data_aquisicao e trava contra
+    //   troca acidental de conta Epic logada no navegador).
+    function ImportarJogosModal({
+      onClose,
+      plataformas,
+      apiConfig,
+      onImportado,
+      onRevisarPendentes,
+      isAdmin,
+      abaInicial,
+    }) {
+      const steamHabilitado = Boolean(apiConfig && apiConfig.steamImportEnabled);
+      const epicHabilitado = !apiConfig || apiConfig.epicImportEnabled !== false;
+      const epicAuthUrl = (apiConfig && apiConfig.epicAuthUrl) || DEFAULT_EPIC_AUTH_URL;
+
+      const platSteam = (plataformas || []).find((p) => p.nome === 'Steam') || null;
+      const platEpic = (plataformas || []).find((p) => String(p.nome || '').toLowerCase() === 'epic') || null;
+      const steamPlataformaId = platSteam ? platSteam.id : null;
+      const epicPlataformaId = platEpic ? platEpic.id : null;
+
+      const [abaAtiva, setAbaAtiva] = useState(() => {
+        if (abaInicial === 'epic' && epicHabilitado) return 'epic';
+        if (abaInicial === 'steam' && steamHabilitado) return 'steam';
+        return steamHabilitado ? 'steam' : 'epic';
+      });
+
+      const [carregandoContas, setCarregandoContas] = useState(true);
+      const [contaSteamAtual, setContaSteamAtual] = useState(null);
+      const [contaEpicAtual, setContaEpicAtual] = useState(null);
+
+      // Estado Steam
       const [steamId, setSteamId] = useState('');
-      const [processando, setProcessando] = useState(false);
-      const [etapa, setEtapa] = useState('');
-      const [resultado, setResultado] = useState(null);
-      const [mostrarAdicionados, setMostrarAdicionados] = useState(false);
-      const [erro, setErro] = useState('');
+      const [processandoSteam, setProcessandoSteam] = useState(false);
+      const [etapaSteam, setEtapaSteam] = useState('');
+      const [resultadoSteam, setResultadoSteam] = useState(null);
+      const [mostrarAdicionadosSteam, setMostrarAdicionadosSteam] = useState(false);
+      const [erroSteam, setErroSteam] = useState('');
+
+      // Estado EPIC
+      const [codigoEpic, setCodigoEpic] = useState('');
+      const [processandoEpic, setProcessandoEpic] = useState(false);
+      const [resultadoEpic, setResultadoEpic] = useState(null);
+      const [mostrarAdicionadosEpic, setMostrarAdicionadosEpic] = useState(false);
+      const [erroEpic, setErroEpic] = useState('');
+      const [conflitoContaEpic, setConflitoContaEpic] = useState(null);
+      const [confirmarTrocaEpic, setConfirmarTrocaEpic] = useState(false);
 
       useEffect(() => {
         const carregar = async () => {
           try {
             const res = await axios.get(`${BACKEND_URL}/contas-plataforma`);
-            const conta = res.data.find((c) => c.plataforma_id === plataformaId);
-            setContaAtual(conta || null);
-            if (conta) setSteamId(conta.identificador_externo);
+            const lista = Array.isArray(res.data) ? res.data : [];
+            const cSteam = lista.find((c) => c.plataforma_id === steamPlataformaId || c.plataforma_nome === 'Steam') || null;
+            const cEpic = lista.find((c) => c.plataforma_id === epicPlataformaId || String(c.plataforma_nome || '').toLowerCase() === 'epic') || null;
+            setContaSteamAtual(cSteam);
+            if (cSteam && cSteam.identificador_externo) setSteamId(cSteam.identificador_externo);
+            setContaEpicAtual(cEpic);
           } catch (err) {
             // silencioso — só não pré-preenche se falhar
           } finally {
-            setCarregando(false);
+            setCarregandoContas(false);
           }
         };
         carregar();
-      }, [plataformaId]);
+      }, [steamPlataformaId, epicPlataformaId]);
 
-      const valorDigitado = steamId.trim();
-      const precisaVincular = !contaAtual || contaAtual.identificador_externo !== valorDigitado;
+      const processandoQualquer = processandoSteam || processandoEpic;
 
-      const handleVincularEImportar = async (e) => {
+      // --- Handlers Steam ---
+      const valorSteamDigitado = steamId.trim();
+      const precisaVincularSteam = !contaSteamAtual || contaSteamAtual.identificador_externo !== valorSteamDigitado;
+
+      const handleImportarSteam = async (e) => {
         e.preventDefault();
-        if (!valorDigitado || processando) return;
-        setErro('');
-        setResultado(null);
-        setMostrarAdicionados(false);
-        setProcessando(true);
+        if (!valorSteamDigitado || processandoQualquer || !steamPlataformaId) return;
+        setErroSteam('');
+        setResultadoSteam(null);
+        setMostrarAdicionadosSteam(false);
+        setProcessandoSteam(true);
 
-        let faseAtual = precisaVincular ? 'vinculando' : 'importando';
+        let faseAtual = precisaVincularSteam ? 'vinculando' : 'importando';
         try {
-          let contaAtiva = contaAtual;
-          if (precisaVincular) {
-            setEtapa('vinculando');
+          let contaAtiva = contaSteamAtual;
+          if (precisaVincularSteam) {
+            setEtapaSteam('vinculando');
             const resLink = await axios.post(`${BACKEND_URL}/contas-plataforma`, {
-              plataforma_id: plataformaId,
-              identificador_externo: valorDigitado,
+              plataforma_id: steamPlataformaId,
+              identificador_externo: valorSteamDigitado,
             });
             contaAtiva = resLink.data;
-            setContaAtual(contaAtiva);
+            setContaSteamAtual(contaAtiva);
             setSteamId(contaAtiva.identificador_externo);
           }
 
           faseAtual = 'importando';
-          setEtapa('importando');
+          setEtapaSteam('importando');
           const resImp = await axios.post(`${BACKEND_URL}/contas-plataforma/steam/importar`);
           if (contaAtiva) {
-            setContaAtual({ ...contaAtiva, ultima_sincronizacao: new Date().toISOString() });
+            setContaSteamAtual(Object.assign({}, contaAtiva, { ultima_sincronizacao: new Date().toISOString() }));
           }
-          setResultado(resImp.data);
+          setResultadoSteam(resImp.data);
           if (onImportado) onImportado(resImp.data);
         } catch (err) {
           const fallbackMsg = faseAtual === 'vinculando'
             ? 'Erro ao vincular conta Steam.'
             : 'Erro ao importar da Steam.';
-          setErro((err.response && err.response.data && err.response.data.error) || fallbackMsg);
+          setErroSteam((err.response && err.response.data && err.response.data.error) || fallbackMsg);
         } finally {
-          setProcessando(false);
-          setEtapa('');
+          setProcessandoSteam(false);
+          setEtapaSteam('');
         }
       };
 
-      const textoBotaoPrincipal = processando
-        ? (etapa === 'vinculando' ? 'Vinculando perfil...' : 'Importando jogos...')
-        : (!contaAtual
-          ? 'Vincular e importar'
-          : (precisaVincular ? 'Atualizar e importar' : 'Importar agora'));
+      // --- Handlers EPIC ---
+      const valorEpicDigitado = codigoEpic.trim();
 
-      const jogosAdicionados = (resultado && Array.isArray(resultado.jogos_adicionados))
-        ? resultado.jogos_adicionados
+      const handleImportarEpic = async (e) => {
+        e.preventDefault();
+        if (!valorEpicDigitado || processandoQualquer) return;
+        setErroEpic('');
+        setResultadoEpic(null);
+        setMostrarAdicionadosEpic(false);
+        setProcessandoEpic(true);
+
+        try {
+          const resImp = await axios.post(`${BACKEND_URL}/contas-plataforma/epic/importar`, {
+            codigo: valorEpicDigitado,
+            confirmar_troca_conta: confirmarTrocaEpic === true,
+          });
+          const dados = resImp.data || {};
+          setCodigoEpic('');
+          setConflitoContaEpic(null);
+          setConfirmarTrocaEpic(false);
+          if (dados.conta) {
+            setContaEpicAtual({
+              plataforma_id: epicPlataformaId,
+              identificador_externo: dados.conta.identificador_externo,
+              nome_exibicao: dados.conta.nome_exibicao || null,
+              ultima_sincronizacao: new Date().toISOString(),
+            });
+          }
+          setResultadoEpic(dados);
+          if (onImportado) onImportado(dados);
+        } catch (err) {
+          const respData = err && err.response && err.response.data;
+          if (err && err.response && err.response.status === 409 && respData && respData.codigo_erro === 'CONTA_EPIC_DIFERENTE') {
+            setConflitoContaEpic({
+              mensagem: respData.error,
+              contaVinculada: respData.conta_vinculada || null,
+              contaDetectada: respData.conta_detectada || null,
+            });
+            setConfirmarTrocaEpic(false);
+            setCodigoEpic('');
+          } else {
+            setErroEpic((respData && respData.error) || 'Erro ao importar da Epic Games.');
+          }
+        } finally {
+          setProcessandoEpic(false);
+        }
+      };
+
+      const textoBotaoSteam = processandoSteam
+        ? (etapaSteam === 'vinculando' ? 'Vinculando perfil...' : 'Importando jogos da Steam...')
+        : (!contaSteamAtual
+          ? 'Vincular e importar'
+          : (precisaVincularSteam ? 'Atualizar e importar' : 'Importar agora'));
+
+      const resultadoAtivo = abaAtiva === 'steam' ? resultadoSteam : resultadoEpic;
+      const mostrarAdicionadosAtivo = abaAtiva === 'steam' ? mostrarAdicionadosSteam : mostrarAdicionadosEpic;
+      const toggleMostrarAdicionadosAtivo = abaAtiva === 'steam'
+        ? () => setMostrarAdicionadosSteam((prev) => !prev)
+        : () => setMostrarAdicionadosEpic((prev) => !prev);
+      const jogosAdicionadosAtivos = (resultadoAtivo && Array.isArray(resultadoAtivo.jogos_adicionados))
+        ? resultadoAtivo.jogos_adicionados
         : [];
-      const pendentesCount = resultado ? Number(resultado.novos_pendentes || 0) : 0;
+      const novosPendentesAtivos = resultadoAtivo ? Number(resultadoAtivo.novos_pendentes || 0) : 0;
+      const totalPendentesFila = resultadoAtivo
+        ? Number(typeof resultadoAtivo.total_pendentes !== 'undefined' ? resultadoAtivo.total_pendentes : novosPendentesAtivos)
+        : 0;
+
+      const labelContaEpicAtual = contaEpicAtual
+        ? (contaEpicAtual.nome_exibicao
+          ? `${contaEpicAtual.nome_exibicao}`
+          : contaEpicAtual.identificador_externo)
+        : null;
 
       return (
         <div className="modal-backdrop p-4">
-          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[85vh]">
-            <div className="px-6 py-4 border-b border-white/10">
-              <h2 className="text-xl font-bold text-zl-text">{isAdmin ? 'Importar da Steam para o Catálogo Global' : 'Importar da Steam'}</h2>
+          <div className="bg-zl-surface text-zl-text rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/10 flex flex-col max-h-[88vh]">
+            <div className="px-6 pt-4 pb-3 border-b border-white/10 space-y-3">
+              <h2 className="text-xl font-bold text-zl-text">
+                {isAdmin ? 'Importar Jogos para o Catálogo Global' : 'Importar Jogos por Plataforma'}
+              </h2>
+              <div className="grid grid-cols-2 gap-2 bg-zl-bg p-1 rounded-lg border border-white/10" role="tablist">
+                {steamHabilitado && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={abaAtiva === 'steam'}
+                    disabled={processandoQualquer}
+                    onClick={() => setAbaAtiva('steam')}
+                    className={`py-2 px-3 rounded-md text-sm font-semibold transition-colors ${
+                      abaAtiva === 'steam'
+                        ? 'bg-zl-brand text-white shadow'
+                        : 'text-zl-muted hover:text-zl-text hover:bg-white/5'
+                    } ${!epicHabilitado ? 'col-span-2' : ''}`}
+                  >
+                    Steam
+                  </button>
+                )}
+                {epicHabilitado && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={abaAtiva === 'epic'}
+                    disabled={processandoQualquer}
+                    onClick={() => setAbaAtiva('epic')}
+                    className={`py-2 px-3 rounded-md text-sm font-semibold transition-colors ${
+                      abaAtiva === 'epic'
+                        ? 'bg-zl-brand text-white shadow'
+                        : 'text-zl-muted hover:text-zl-text hover:bg-white/5'
+                    } ${!steamHabilitado ? 'col-span-2' : ''}`}
+                  >
+                    EPIC
+                  </button>
+                )}
+              </div>
             </div>
+
             <div className="p-6 space-y-4 overflow-y-auto flex-grow">
-              {isAdmin ? (
-                <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
-                  Informe o SteamID64 ou o link de qualquer perfil público para popular o catálogo global. Jogos já cadastrados são ignorados e nenhuma posse será criada na conta admin.
-                </p>
-              ) : (
-                <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
-                  Jogos que já existem no catálogo global são adicionados automaticamente à sua biblioteca. Apenas os não encontrados (ou com título ambíguo) ficam pendentes de revisão.
-                </p>
-              )}
-              {carregando ? (
+              {carregandoContas ? (
                 <div className="text-zl-accent text-sm animate-pulse">Carregando...</div>
-              ) : (
+              ) : abaAtiva === 'steam' ? (
                 <React.Fragment>
-                  <form onSubmit={handleVincularEImportar} className="space-y-3">
+                  {isAdmin ? (
+                    <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                      Informe o SteamID64 ou o link de qualquer perfil público para popular o catálogo global. Jogos já cadastrados são ignorados e nenhuma posse será criada na conta admin.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                      Jogos que já existem no catálogo global são adicionados automaticamente à sua biblioteca na Steam. Apenas os não encontrados (ou com título ambíguo) ficam pendentes de revisão.
+                    </p>
+                  )}
+
+                  <form onSubmit={handleImportarSteam} className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="block text-sm font-semibold text-zl-muted">SteamID64 ou link do perfil Steam</label>
                       <input
                         value={steamId}
                         onChange={(e) => setSteamId(e.target.value)}
                         placeholder="76561198... ou steamcommunity.com/id/seu-perfil"
-                        disabled={processando}
+                        disabled={processandoQualquer}
                         className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand disabled:opacity-60"
                       />
                       <p className="text-xs text-zl-muted">
                         Aceita SteamID64 (17 dígitos), link <code className="text-zl-text/80">/profiles/...</code> ou <code className="text-zl-text/80">/id/...</code>. Deixe os &quot;Detalhes de jogos&quot; públicos na Steam.
                       </p>
-                      {contaAtual && contaAtual.ultima_sincronizacao && (
-                        <p className="text-xs text-zl-muted">Última sincronização: {new Date(contaAtual.ultima_sincronizacao).toLocaleString('pt-BR')}</p>
+                      {contaSteamAtual && contaSteamAtual.ultima_sincronizacao && (
+                        <p className="text-xs text-zl-muted">Última sincronização Steam: {new Date(contaSteamAtual.ultima_sincronizacao).toLocaleString('pt-BR')}</p>
                       )}
                     </div>
 
                     <button
                       type="submit"
-                      disabled={processando || !valorDigitado}
+                      disabled={processandoQualquer || !valorSteamDigitado || !steamPlataformaId}
                       className="w-full py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 text-white font-semibold rounded-lg transition-colors"
                     >
-                      {textoBotaoPrincipal}
+                      {textoBotaoSteam}
                     </button>
                   </form>
 
-                  {erro && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{erro}</div>}
+                  {erroSteam && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{erroSteam}</div>}
+                </React.Fragment>
+              ) : (
+                <React.Fragment>
+                  {isAdmin ? (
+                    <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                      Gere um código de autorização temporário de qualquer conta Epic para enviar títulos inéditos à curadoria do catálogo global (sem criar posses pessoais nem salvar tokens).
+                    </p>
+                  ) : (
+                    <p className="text-xs text-zl-muted bg-zl-bg/70 border border-white/10 rounded-lg p-3">
+                      Importa todos os seus jogos base da Epic Games (descartando DLCs, trilhas e Unreal Engine), preenche a data de aquisição e usa o código uma única vez sem guardar senha ou token no servidor.
+                    </p>
+                  )}
 
-                  {resultado && (
-                    <div className="rounded-lg bg-zl-bg/80 border border-emerald-500/30 p-4 space-y-3">
-                      <div className="text-sm font-semibold text-emerald-300">
-                        Importação concluída — {resultado.total_steam} jogo(s) encontrado(s) na Steam
-                      </div>
-
-                      {isAdmin ? (
-                        <div className="grid grid-cols-2 gap-2 text-center">
-                          <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
-                            <div className="text-lg font-bold text-zl-text">{resultado.ja_no_catalogo || 0}</div>
-                            <div className="text-xs text-zl-muted">Já no catálogo</div>
-                          </div>
-                          <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
-                            <div className={`text-lg font-bold ${pendentesCount > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{pendentesCount}</div>
-                            <div className="text-xs text-zl-muted">Para curadoria</div>
-                          </div>
-                        </div>
-                      ) : (
-                        <React.Fragment>
-                          <div className="grid grid-cols-3 gap-2 text-center">
-                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
-                              <div className={`text-lg font-bold ${(resultado.adicionados_automaticamente || 0) > 0 ? 'text-emerald-300' : 'text-zl-text'}`}>
-                                {resultado.adicionados_automaticamente || 0}
-                              </div>
-                              <div className="text-xs text-zl-muted">Adicionados</div>
-                            </div>
-                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
-                              <div className="text-lg font-bold text-zl-text">{resultado.ja_possuidos || 0}</div>
-                              <div className="text-xs text-zl-muted">Já na biblioteca</div>
-                            </div>
-                            <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
-                              <div className={`text-lg font-bold ${pendentesCount > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{pendentesCount}</div>
-                              <div className="text-xs text-zl-muted">Pendentes</div>
-                            </div>
-                          </div>
-
-                          {jogosAdicionados.length > 0 && (
-                            <div className="border-t border-white/10 pt-2.5">
-                              <button
-                                type="button"
-                                onClick={() => setMostrarAdicionados((prev) => !prev)}
-                                className="w-full flex items-center justify-between text-xs font-semibold text-zl-accent hover:text-zl-accent-hover transition-colors"
-                              >
-                                <span>{mostrarAdicionados ? 'Ocultar jogos adicionados' : `Ver jogos adicionados (${jogosAdicionados.length})`}</span>
-                                <span>{mostrarAdicionados ? '▴' : '▾'}</span>
-                              </button>
-                              {mostrarAdicionados && (
-                                <ul className="mt-2 max-h-44 overflow-y-auto space-y-1 pr-1 text-xs text-zl-text/90">
-                                  {jogosAdicionados.map((jogo) => (
-                                    <li key={jogo.id} className="px-2 py-1 rounded bg-zl-surface/80 border border-white/5 truncate" title={jogo.titulo}>
-                                      {jogo.titulo}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </div>
-                          )}
-
-                          <p className="text-xs text-zl-muted">
-                            {pendentesCount === 0
-                              ? 'Tudo sincronizado! Nenhum jogo ficou pendente de revisão.'
-                              : 'Os jogos pendentes não foram encontrados no catálogo global ou possuem título ambíguo.'}
-                          </p>
-                        </React.Fragment>
+                  {!isAdmin && contaEpicAtual && (
+                    <div className="text-xs text-zl-muted bg-zl-bg/50 border border-white/10 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-1">
+                      <span>
+                        Conta Epic vinculada: <strong className="text-zl-text">{labelContaEpicAtual}</strong>
+                      </span>
+                      {contaEpicAtual.ultima_sincronizacao && (
+                        <span>Última sinc.: {new Date(contaEpicAtual.ultima_sincronizacao).toLocaleString('pt-BR')}</span>
                       )}
                     </div>
                   )}
+
+                  <div className="rounded-lg bg-zl-bg/75 border border-white/10 p-3 space-y-2">
+                    <div className="text-xs font-semibold text-zl-text">Passo 1 — Obter código de uso único na Epic</div>
+                    <p className="text-xs text-zl-muted">
+                      Clique abaixo (faça login na Epic se solicitado). Uma página com texto JSON será aberta contendo <code className="text-zl-text/90">&quot;authorizationCode&quot;</code> — copie o código ou a página inteira (<code className="text-zl-text/90">Ctrl+A</code>, <code className="text-zl-text/90">Ctrl+C</code>).
+                    </p>
+                    <a
+                      href={epicAuthUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-zl-surface hover:bg-white/10 text-zl-accent font-semibold text-xs border border-zl-accent/35 transition-colors"
+                    >
+                      <span>Abrir página oficial de código da Epic Games</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  </div>
+
+                  {conflitoContaEpic && (
+                    <div className="rounded-lg bg-amber-500/15 border border-amber-400/40 p-3.5 space-y-2.5 text-xs text-amber-100">
+                      <div className="font-semibold text-amber-300">Conta Epic diferente detectada no navegador</div>
+                      <p className="text-amber-100/90 leading-relaxed">
+                        {conflitoContaEpic.mensagem} Como o código da Epic é consumido em uma única tentativa, troque a conta logada no site da Epic ou confirme abaixo e cole um novo código para substituir o vínculo.
+                      </p>
+                      <label className="flex items-start gap-2 cursor-pointer pt-1 text-amber-200 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={confirmarTrocaEpic}
+                          onChange={(e) => setConfirmarTrocaEpic(e.target.checked)}
+                          className="mt-0.5 accent-amber-400"
+                        />
+                        <span>
+                          Confirmar troca da conta Epic vinculada{conflitoContaEpic.contaDetectada && conflitoContaEpic.contaDetectada.nome_exibicao ? ` para "${conflitoContaEpic.contaDetectada.nome_exibicao}"` : ''}
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleImportarEpic} className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-sm font-semibold text-zl-muted">
+                        Passo 2 — Colar authorizationCode ou JSON completo
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={codigoEpic}
+                        onChange={(e) => setCodigoEpic(e.target.value)}
+                        placeholder={'Ex.: a1b2c3d4... ou {"redirectUrl":"...","authorizationCode":"a1b2c3d4..."}'}
+                        disabled={processandoQualquer}
+                        className="w-full p-2.5 bg-zl-bg text-zl-text text-xs font-mono rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand disabled:opacity-60 resize-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={processandoQualquer || !valorEpicDigitado}
+                      className="w-full py-2.5 bg-zl-brand hover:bg-zl-brand-hover disabled:opacity-50 text-white font-semibold rounded-lg transition-colors"
+                    >
+                      {processandoEpic ? 'Consultando biblioteca na Epic...' : 'Importar da EPIC'}
+                    </button>
+                  </form>
+
+                  {erroEpic && <div className="px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/30 text-red-300 text-sm">{erroEpic}</div>}
                 </React.Fragment>
               )}
+
+              {resultadoAtivo && (
+                <div className="rounded-lg bg-zl-bg/80 border border-emerald-500/30 p-4 space-y-3">
+                  <div className="text-sm font-semibold text-emerald-300">
+                    {abaAtiva === 'steam'
+                      ? `Importação concluída — ${resultadoAtivo.total_steam} jogo(s) encontrado(s) na Steam`
+                      : `Importação concluída — ${resultadoAtivo.total_epic} jogo(s) base encontrado(s) na EPIC`}
+                  </div>
+
+                  {abaAtiva === 'epic' && (Number(resultadoAtivo.itens_ignorados || 0) > 0 || Number(resultadoAtivo.datas_preenchidas || 0) > 0) && (
+                    <div className="text-xs text-zl-muted space-y-0.5">
+                      {Number(resultadoAtivo.itens_ignorados || 0) > 0 && (
+                        <div>• {resultadoAtivo.itens_ignorados} DLC(s), extra(s) digital(is) ou item(ns) técnico(s) ignorado(s).</div>
+                      )}
+                      {!isAdmin && Number(resultadoAtivo.datas_preenchidas || 0) > 0 && (
+                        <div>• Data de aquisição preenchida em {resultadoAtivo.datas_preenchidas} jogo(s) já existente(s) na sua biblioteca EPIC.</div>
+                      )}
+                    </div>
+                  )}
+
+                  {isAdmin ? (
+                    <div className="grid grid-cols-2 gap-2 text-center">
+                      <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                        <div className="text-lg font-bold text-zl-text">{resultadoAtivo.ja_no_catalogo || 0}</div>
+                        <div className="text-xs text-zl-muted">Já no catálogo</div>
+                      </div>
+                      <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                        <div className={`text-lg font-bold ${novosPendentesAtivos > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{novosPendentesAtivos}</div>
+                        <div className="text-xs text-zl-muted">Para curadoria</div>
+                      </div>
+                    </div>
+                  ) : (
+                    <React.Fragment>
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                          <div className={`text-lg font-bold ${(resultadoAtivo.adicionados_automaticamente || 0) > 0 ? 'text-emerald-300' : 'text-zl-text'}`}>
+                            {resultadoAtivo.adicionados_automaticamente || 0}
+                          </div>
+                          <div className="text-xs text-zl-muted">Adicionados</div>
+                        </div>
+                        <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                          <div className="text-lg font-bold text-zl-text">{resultadoAtivo.ja_possuidos || 0}</div>
+                          <div className="text-xs text-zl-muted">Já na biblioteca</div>
+                        </div>
+                        <div className="rounded-lg bg-zl-surface border border-white/10 p-2.5">
+                          <div className={`text-lg font-bold ${novosPendentesAtivos > 0 ? 'text-zl-accent' : 'text-zl-text'}`}>{novosPendentesAtivos}</div>
+                          <div className="text-xs text-zl-muted">Pendentes</div>
+                        </div>
+                      </div>
+
+                      {jogosAdicionadosAtivos.length > 0 && (
+                        <div className="border-t border-white/10 pt-2.5">
+                          <button
+                            type="button"
+                            onClick={toggleMostrarAdicionadosAtivo}
+                            className="w-full flex items-center justify-between text-xs font-semibold text-zl-accent hover:text-zl-accent-hover transition-colors"
+                          >
+                            <span>{mostrarAdicionadosAtivo ? 'Ocultar jogos adicionados' : `Ver jogos adicionados (${jogosAdicionadosAtivos.length})`}</span>
+                            <span>{mostrarAdicionadosAtivo ? '▴' : '▾'}</span>
+                          </button>
+                          {mostrarAdicionadosAtivo && (
+                            <ul className="mt-2 max-h-44 overflow-y-auto space-y-1 pr-1 text-xs text-zl-text/90">
+                              {jogosAdicionadosAtivos.map((jogo) => (
+                                <li key={jogo.id} className="px-2 py-1 rounded bg-zl-surface/80 border border-white/5 truncate" title={jogo.titulo}>
+                                  {jogo.titulo}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      <p className="text-xs text-zl-muted">
+                        {novosPendentesAtivos === 0
+                          ? 'Tudo sincronizado nesta plataforma! Nenhum jogo novo ficou pendente de revisão.'
+                          : 'Os jogos pendentes não foram encontrados no catálogo global ou possuem título/edição ambígua.'}
+                      </p>
+                    </React.Fragment>
+                  )}
+                </div>
+              )}
             </div>
+
             <div className="bg-zl-bg p-4 flex items-center justify-end gap-2 border-t border-white/10">
-              {resultado && pendentesCount > 0 && onRevisarPendentes && (
+              {resultadoAtivo && totalPendentesFila > 0 && onRevisarPendentes && (
                 <button
                   type="button"
                   onClick={onRevisarPendentes}
                   className="px-4 py-2.5 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg transition-colors"
                 >
-                  Revisar {pendentesCount} pendente{pendentesCount === 1 ? '' : 's'}
+                  Revisar {totalPendentesFila} pendente{totalPendentesFila === 1 ? '' : 's'}
                 </button>
               )}
               <button type="button" onClick={onClose} className="px-5 py-2.5 bg-transparent hover:bg-white/5 text-zl-muted hover:text-zl-text font-semibold rounded-lg border border-white/15">Fechar</button>
@@ -3885,7 +4166,15 @@
                   placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?"
                 />
               </div>
-              <h2 className="text-lg font-bold text-zl-text truncate">{pendente.titulo}</h2>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-lg font-bold text-zl-text truncate">{pendente.titulo}</h2>
+                {pendente.plataforma_nome && (
+                  <div className="text-xs text-zl-muted">
+                    {pendente.plataforma_nome}
+                    {pendente.data_aquisicao ? ` • Adquirido em ${formatarDataBr(pendente.data_aquisicao)}` : ''}
+                  </div>
+                )}
+              </div>
             </div>
             <div className="p-6 overflow-y-auto space-y-4 flex-grow">
               {isAdmin && (
@@ -3901,6 +4190,7 @@
                   <BuscaJogoExistente
                     queryInicial={pendente.titulo}
                     plataformaIdVinculo={pendente.plataforma_id}
+                    plataformaNomeVinculo={pendente.plataforma_nome}
                     identificadorExternoVinculo={pendente.identificador_externo}
                     onQueryChange={setTermoBusca}
                     onSelect={(j) => resolver(j.id)}
@@ -4069,11 +4359,14 @@
 
       useEffect(() => { const h = setTimeout(() => fetchCatalogo(), 500); return () => clearTimeout(h); }, [filters, fetchCatalogo]);
 
-      // Issue #48: verifica em segundo plano se existem pendentes não resolvidos
-      // para condicionar a exibição do botão "Ver pendentes de importação"
-      // (inicia em 0 para não piscar e permanece silencioso em falhas transitórias).
+      const importadorHabilitado = Boolean(
+        apiConfig.steamImportEnabled || apiConfig.epicImportEnabled
+      );
+
+      // Issue #48 + Issue #4 (Steam + EPIC): verifica em segundo plano se existem
+      // pendentes não resolvidos para condicionar a exibição do botão "Ver pendentes de importação".
       const fetchTotalPendentes = useCallback(async () => {
-        if (!usuarioUsername || !apiConfig.steamImportEnabled) {
+        if (!usuarioUsername || !importadorHabilitado) {
           reqPendentesSeqRef.current += 1;
           setTotalPendentes(0);
           return;
@@ -4087,7 +4380,7 @@
         } catch (err) {
           // silencioso — não bloqueia a página nem exibe o botão sem confirmação
         }
-      }, [usuarioUsername, apiConfig.steamImportEnabled]);
+      }, [usuarioUsername, importadorHabilitado]);
 
       useEffect(() => { fetchTotalPendentes(); }, [fetchTotalPendentes]);
 
@@ -4112,29 +4405,48 @@
 
       const handleFilterChange = (e) => setFilters(p => ({ ...p, [e.target.name]: e.target.value }));
 
-      // Troca de modo sempre reseta os filtros — o dropdown de plataforma lista
-      // conjuntos diferentes em cada modo (plataformas reais da posse vs. o
-      // texto livre legado de jogos.plataforma), um valor não faz sentido no outro.
-      // Saindo do modo importação: limpa tudo que sobrou na staging do usuário
-      // (resolvido ou não — não faz diferença, a prova de resolvido já vive na
-      // posse). Reabrir depois é só rodar a sincronização de novo.
+      // Troca de modo sempre reseta os filtros.
+      // Os pendentes agora são preservados ao clicar em "Voltar" (especialmente útil
+      // para a EPIC, cujo código OAuth é de uso único), com descarte explícito na própria tela.
       const irParaModo = async (m) => {
-        if (modo === 'importacao' && m !== 'importacao') {
-          let limpo = false;
-          try {
-            await axios.delete(`${BACKEND_URL}/importacoes-pendentes`);
-            limpo = true;
-          } catch (err) { /* não bloqueia a saída por causa disso */ }
-          if (limpo) {
-            reqPendentesSeqRef.current += 1;
-            setPendentes([]);
-            setTotalPendentes(0);
-          } else {
-            fetchTotalPendentes();
-          }
-        }
+        const saindoDeImportacao = modo === 'importacao' && m !== 'importacao';
         setModo(m);
         setFilters(filtrosVazios);
+        if (saindoDeImportacao) {
+          fetchTotalPendentes();
+          if (m === 'biblioteca') fetchBiblioteca(true);
+          else if (m === 'catalogo') fetchCatalogo(true);
+        }
+      };
+
+      const handleDescartarTodosPendentes = async () => {
+        const platFiltradaNome = filters.plataforma || '';
+        const itemPlat = platFiltradaNome
+          ? pendentes.find((p) => p.plataforma_nome === platFiltradaNome)
+          : null;
+        const qtdAlvo = platFiltradaNome
+          ? pendentes.filter((p) => p.plataforma_nome === platFiltradaNome).length
+          : pendentes.length;
+        if (qtdAlvo <= 0) return;
+
+        const msgConfirm = platFiltradaNome
+          ? `Descartar todos os ${qtdAlvo} pendente(s) de ${platFiltradaNome}? Eles poderão aparecer novamente em uma próxima sincronização.`
+          : `Descartar todos os ${qtdAlvo} pendente(s) da fila de importação? Eles poderão aparecer novamente em uma próxima sincronização.`;
+
+        if (!window.confirm(msgConfirm)) return;
+
+        try {
+          const url = itemPlat && itemPlat.plataforma_id
+            ? `${BACKEND_URL}/importacoes-pendentes?plataforma_id=${encodeURIComponent(itemPlat.plataforma_id)}`
+            : `${BACKEND_URL}/importacoes-pendentes`;
+          await axios.delete(url);
+          if (platFiltradaNome) {
+            setFilters((p) => Object.assign({}, p, { plataforma: '' }));
+          }
+          fetchPendentes(true);
+        } catch (err) {
+          alert('Erro ao descartar pendentes.');
+        }
       };
 
       const handleSaveGame = async (gameData) => {
@@ -4273,9 +4585,13 @@
         .filter(item => !filters.so_duplicados || contaDonos(item) > 1)
         .map(item => ({ ...item, id: item.jogo_id }));
 
-      // Pendentes só filtram por título (client-side) — não têm gênero/gameplay/
-      // metacritic ainda (só se sabe isso depois de resolvido).
-      const itemsPendentes = pendentes.filter(item => tituloCorrespondeBusca(item.titulo, filters.titulo));
+      // Pendentes filtram por título e plataforma (client-side).
+      const plataformasNosPendentes = Array.from(
+        new Set(pendentes.map((p) => p.plataforma_nome).filter(Boolean))
+      ).sort();
+      const itemsPendentes = pendentes
+        .filter((item) => !filters.plataforma || item.plataforma_nome === filters.plataforma)
+        .filter((item) => tituloCorrespondeBusca(item.titulo, filters.titulo));
 
       const cardItems = modo === 'catalogo' ? catalogo : modo === 'importacao' ? itemsPendentes : itemsBiblioteca;
       // Issue #5: o contador de jogos da biblioteca exclui os jogos registrados
@@ -4362,14 +4678,19 @@
                           Adicionar jogo ao catálogo
                         </button>
                       )}
-                      {modo === 'catalogo' && apiConfig.steamImportEnabled && (
+                      {modo === 'catalogo' && importadorHabilitado && (
                         <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
-                          Importar da Steam
+                          Importar jogos
                         </button>
                       )}
-                      {modo === 'catalogo' && apiConfig.steamImportEnabled && totalPendentes > 0 && (
+                      {modo === 'catalogo' && importadorHabilitado && totalPendentes > 0 && (
                         <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
-                          Ver pendentes de importação
+                          Ver pendentes de importação ({totalPendentes})
+                        </button>
+                      )}
+                      {modo === 'importacao' && importadorHabilitado && (
+                        <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">
+                          Importar jogos
                         </button>
                       )}
                       {modo !== 'catalogo' && (
@@ -4381,8 +4702,9 @@
                   ) : (
                     <React.Fragment>
                       {modo === 'biblioteca' && <button onClick={() => { setJogoParaPosseInicial(null); setIsAddModalOpen(true); }} className="px-4 py-2 bg-zl-brand hover:bg-zl-brand-hover text-white font-semibold rounded-lg shadow-md transition-colors flex-shrink-0">Adicionar à minha biblioteca</button>}
-                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar da Steam</button>}
-                      {modo === 'biblioteca' && apiConfig.steamImportEnabled && totalPendentes > 0 && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação</button>}
+                      {modo === 'biblioteca' && importadorHabilitado && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar jogos</button>}
+                      {modo === 'biblioteca' && importadorHabilitado && totalPendentes > 0 && <button onClick={() => irParaModo('importacao')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Ver pendentes de importação ({totalPendentes})</button>}
+                      {modo === 'importacao' && importadorHabilitado && <button onClick={() => setIsImportarSteamOpen(true)} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Importar jogos</button>}
                       {modo !== 'biblioteca' && <button onClick={() => irParaModo('biblioteca')} className="px-4 py-2 bg-zl-surface hover:bg-white/10 text-zl-text font-semibold rounded-lg border border-white/15 transition-colors flex-shrink-0">Voltar pra minha biblioteca</button>}
                     </React.Fragment>
                   )}
@@ -4403,7 +4725,42 @@
             <React.Fragment>
               <div className="bg-zl-surface p-4 rounded-xl mb-8 border border-white/10">
                 {modo === 'importacao' ? (
-                  <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar nos pendentes..." className="w-full p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      name="titulo"
+                      value={filters.titulo}
+                      onChange={handleFilterChange}
+                      placeholder="Buscar nos pendentes..."
+                      className="flex-1 p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand"
+                    />
+                    {plataformasNosPendentes.length > 0 && (
+                      <select
+                        name="plataforma"
+                        value={filters.plataforma}
+                        onChange={handleFilterChange}
+                        className="sm:w-56 p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand"
+                      >
+                        <option value="">Todas as plataformas ({pendentes.length})</option>
+                        {plataformasNosPendentes.map((platNome) => {
+                          const qtdPlat = pendentes.filter((p) => p.plataforma_nome === platNome).length;
+                          return (
+                            <option key={platNome} value={platNome}>
+                              {platNome} ({qtdPlat})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+                    {pendentes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleDescartarTodosPendentes}
+                        className="px-4 py-2.5 bg-red-600/15 hover:bg-red-600/25 text-red-300 border border-red-500/35 font-semibold rounded-lg transition-colors flex-shrink-0 text-sm"
+                      >
+                        {filters.plataforma ? `Descartar ${filters.plataforma}` : 'Descartar pendentes'}
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                     <input name="titulo" value={filters.titulo} onChange={handleFilterChange} placeholder="Buscar jogos..." className="p-2.5 bg-zl-bg text-zl-text rounded-lg border border-white/15 focus:outline-none focus:border-zl-brand" />
@@ -4500,7 +4857,7 @@
                         readonly={modo !== 'catalogo' && !!item.origem_username}
                       />
                     )
-                  ) : <div className="col-span-full flex flex-col items-center justify-center mt-10 text-gray-500"><svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mb-4 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg><p className="text-xl">{modo === 'catalogo' ? 'Nenhum jogo encontrado no catálogo.' : modo === 'importacao' ? 'Nada pendente — clique em "Importar da Steam" pra sincronizar.' : (biblioteca.length === 0 ? 'Sua biblioteca está vazia — adicione um jogo.' : 'Nenhum jogo encontrado com os filtros aplicados.')}</p></div>}
+                  ) : <div className="col-span-full flex flex-col items-center justify-center mt-10 text-gray-500"><svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mb-4 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg><p className="text-xl">{modo === 'catalogo' ? 'Nenhum jogo encontrado no catálogo.' : modo === 'importacao' ? 'Nada pendente — clique em "Importar jogos" pra sincronizar.' : (biblioteca.length === 0 ? 'Sua biblioteca está vazia — adicione um jogo.' : 'Nenhum jogo encontrado com os filtros aplicados.')}</p></div>}
                 </div>
               )}
             </React.Fragment>
@@ -4560,17 +4917,20 @@
             />
           )}
           {isImportarSteamOpen && (
-            <ImportarSteamModal
-              plataformaId={(plataformas.find((p) => p.nome === 'Steam') || {}).id}
+            <ImportarJogosModal
+              plataformas={plataformas}
+              apiConfig={apiConfig}
               isAdmin={isAdmin}
               onClose={() => setIsImportarSteamOpen(false)}
               onImportado={(dados) => {
-                if (!isAdmin && dados && dados.adicionados_automaticamente > 0) {
+                if (!isAdmin && dados && (dados.adicionados_automaticamente > 0 || dados.datas_preenchidas > 0)) {
                   fetchBiblioteca(true);
                 }
-                if (dados && typeof dados.novos_pendentes !== 'undefined') {
+                if (dados && typeof dados.total_pendentes !== 'undefined') {
                   reqPendentesSeqRef.current += 1;
-                  setTotalPendentes(Number(dados.novos_pendentes || 0));
+                  setTotalPendentes(Number(dados.total_pendentes || 0));
+                } else if (dados && typeof dados.novos_pendentes !== 'undefined') {
+                  fetchTotalPendentes();
                 }
                 if (modo === 'importacao') {
                   fetchPendentes(true);

@@ -11,6 +11,15 @@ const {
   construirIndiceCatalogoSteam,
   classificarJogosSteam,
 } = require('./steam-import');
+const {
+  EPIC_AUTH_REDIRECT_URL,
+  extrairAuthorizationCodeEpic,
+  autenticarCodigoEpic,
+  encerrarSessaoEpic,
+  consultarBibliotecaEpic,
+  construirIndiceCatalogoEpic,
+  classificarJogosEpic,
+} = require('./epic-import');
 const { buscarTitulosNoCatalogo } = require('./busca-titulo');
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -59,6 +68,8 @@ app.get('/config', (req, res) => {
     hltbApiUrl: process.env.HLTB_API_URL,
     rawgApiUrl: process.env.RAWG_API_URL,
     steamImportEnabled: Boolean(process.env.STEAM_API_KEY),
+    epicImportEnabled: process.env.EPIC_IMPORT_ENABLED !== 'false',
+    epicAuthUrl: EPIC_AUTH_REDIRECT_URL,
   });
 });
 
@@ -357,7 +368,9 @@ app.get('/jogos', async (req, res) => {
       }
       if (vinculoIdsSet && vinculoIdsSet.size > 0) {
         rows = rows.map((row) =>
-          vinculoIdsSet.has(row.id) ? { ...row, vinculo_steam_conhecido: true } : row
+          vinculoIdsSet.has(row.id)
+            ? { ...row, vinculo_steam_conhecido: true, vinculo_externo_conhecido: true }
+            : row
         );
       }
 
@@ -1937,15 +1950,19 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
     try {
       await client.query('BEGIN');
 
-      // Limpa os pendentes não resolvidos (ou toda a staging em contas comuns)
-      // antes de popular do zero — evita pendente obsoleto coexistindo com o import
-      // fresco. Para admin, preserva registros já resolvidos (jogo_id IS NOT NULL)
-      // para lembrar appids já associados ao catálogo global entre Steam IDs diferentes
-      // sem criar posses falsas na conta admin.
+      // Limpa apenas os pendentes da plataforma sincronizada — preserva eventuais
+      // pendências não revisadas de outras lojas (ex.: EPIC). Para admin, preserva
+      // registros já resolvidos (jogo_id IS NOT NULL) para lembrar appids entre contas.
       if (ehAdmin) {
-        await client.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
+        await client.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2 AND jogo_id IS NULL',
+          [req.usuario.id, conta.plataforma_id]
+        );
       } else {
-        await client.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
+        await client.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2',
+          [req.usuario.id, conta.plataforma_id]
+        );
       }
 
       if (!ehAdmin && classificacao.possesParaVincularAppId.length > 0) {
@@ -2000,7 +2017,14 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
         [req.usuario.id, conta.plataforma_id]
       );
 
+      const totalPendRes = await client.query(
+        'SELECT count(*)::int AS total FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL',
+        [req.usuario.id]
+      );
+      const totalPendentesUsuario = totalPendRes.rows[0].total;
+
       await client.query('COMMIT');
+      res.locals.totalPendentesUsuario = totalPendentesUsuario;
     } catch (txErr) {
       await client.query('ROLLBACK');
       throw txErr;
@@ -2014,12 +2038,256 @@ app.post('/contas-plataforma/steam/importar', autenticar, async (req, res) => {
       ...(ehAdmin ? { ja_no_catalogo: classificacao.jaNoCatalogo } : {}),
       adicionados_automaticamente: jogosAdicionados.length,
       novos_pendentes: novosPendentes,
+      total_pendentes: res.locals.totalPendentesUsuario ?? novosPendentes,
       jogos_adicionados: jogosAdicionados,
     });
   } catch (err) {
     console.error('Erro ao importar da Steam:', err);
     res.status(500).json({ error: 'Erro ao importar da Steam.' });
   } finally {
+    importacoesEmAndamento.delete(req.usuario.id);
+  }
+});
+
+// Importa a biblioteca da Epic Games Store via authorizationCode descartável (Issue #4):
+// - Nunca persiste access_token ou refresh_token no banco e encerra a sessão OAuth ao final.
+// - Filtra apenas jogos base (ignorando DLCs/add-ons, extras digitais, Unreal Engine e builds privados).
+// - Para usuários comuns, protege contra troca acidental de conta Epic aberta no navegador
+//   (409 CONTA_EPIC_DIFERENTE se o account_id divergir sem confirmar_troca_conta: true).
+// - Faz match automático conservador (catalogItemId inequívoco -> título normalizado Nível 1 único),
+//   preenchendo identificador_externo e data_aquisicao (apenas quando NULL) nas posses legadas/manuais.
+app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
+  if (process.env.EPIC_IMPORT_ENABLED === 'false') {
+    return res.status(503).json({ error: 'Importador da Epic Games está desativado neste servidor.' });
+  }
+
+  const body = req.body || {};
+  const entradaCodigo = typeof body.codigo === 'string' ? body.codigo : body.authorization_code;
+  const confirmarTrocaConta = body.confirmar_troca_conta === true;
+
+  const validacaoCodigo = extrairAuthorizationCodeEpic(entradaCodigo);
+  if (!validacaoCodigo.ok) {
+    return res.status(400).json({ error: validacaoCodigo.motivo });
+  }
+
+  if (importacoesEmAndamento.has(req.usuario.id)) {
+    return res.status(409).json({ error: 'Já existe uma importação em andamento pra essa conta. Aguarde terminar.' });
+  }
+  importacoesEmAndamento.add(req.usuario.id);
+
+  let sessaoEpic = null;
+  try {
+    const platRes = await db.query(
+      `SELECT id, nome
+       FROM plataformas
+       WHERE LOWER(nome) = 'epic'
+       ORDER BY (nome = 'EPIC') DESC, id ASC
+       LIMIT 1`
+    );
+    const plataformaEpic = platRes.rows[0];
+    if (!plataformaEpic) {
+      return res.status(500).json({ error: 'Plataforma EPIC não encontrada no banco de dados.' });
+    }
+
+    const [ehAdmin, contaExistenteRes] = await Promise.all([
+      verificarIsAdmin(req.usuario.id),
+      db.query(
+        'SELECT identificador_externo, nome_exibicao, ultima_sincronizacao FROM contas_plataforma WHERE usuario_id = $1 AND plataforma_id = $2',
+        [req.usuario.id, plataformaEpic.id]
+      ),
+    ]);
+    const contaExistente = contaExistenteRes.rows[0] || null;
+
+    sessaoEpic = await autenticarCodigoEpic(validacaoCodigo.codigo);
+
+    if (
+      !ehAdmin &&
+      contaExistente &&
+      contaExistente.identificador_externo &&
+      contaExistente.identificador_externo !== sessaoEpic.accountId &&
+      !confirmarTrocaConta
+    ) {
+      const labelAnterior = contaExistente.nome_exibicao || contaExistente.identificador_externo;
+      const labelNova = sessaoEpic.displayName || sessaoEpic.accountId;
+      return res.status(409).json({
+        error: `O código informado pertence à conta Epic "${labelNova}", diferente da conta vinculada anteriormente ("${labelAnterior}").`,
+        codigo_erro: 'CONTA_EPIC_DIFERENTE',
+        conta_vinculada: {
+          identificador_externo: contaExistente.identificador_externo,
+          nome_exibicao: contaExistente.nome_exibicao || null,
+        },
+        conta_detectada: {
+          identificador_externo: sessaoEpic.accountId,
+          nome_exibicao: sessaoEpic.displayName || null,
+        },
+      });
+    }
+
+    const bibliotecaEpic = await consultarBibliotecaEpic(sessaoEpic);
+
+    const consultasLeitura = [
+      db.query('SELECT id, titulo FROM jogos'),
+      db.query(
+        `SELECT DISTINCT identificador_externo, jogo_id
+         FROM posses
+         WHERE plataforma_id = $1 AND identificador_externo IS NOT NULL
+         UNION
+         SELECT DISTINCT identificador_externo, jogo_id
+         FROM importacoes_pendentes
+         WHERE plataforma_id = $1 AND jogo_id IS NOT NULL AND identificador_externo IS NOT NULL`,
+        [plataformaEpic.id]
+      ),
+    ];
+    if (!ehAdmin) {
+      consultasLeitura.push(
+        db.query(
+          `SELECT id, jogo_id, identificador_externo, data_aquisicao
+           FROM posses
+           WHERE usuario_id = $1 AND plataforma_id = $2`,
+          [req.usuario.id, plataformaEpic.id]
+        )
+      );
+    }
+
+    const [jogosCatalogoRes, vinculosIdRes, possesUsuarioRes] = await Promise.all(consultasLeitura);
+
+    const indice = construirIndiceCatalogoEpic({
+      jogos: jogosCatalogoRes.rows,
+      vinculosAppId: vinculosIdRes.rows,
+    });
+
+    const classificacao = classificarJogosEpic({
+      jogosEpic: bibliotecaEpic.jogosEpic,
+      indice,
+      ehAdmin,
+      possesUsuarioNaEpic: possesUsuarioRes ? possesUsuarioRes.rows : [],
+    });
+
+    let jaPossuidos = classificacao.jaPossuidos;
+    let novosPendentes = 0;
+    let jogosAdicionados = [];
+
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+
+      if (ehAdmin) {
+        await client.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2 AND jogo_id IS NULL',
+          [req.usuario.id, plataformaEpic.id]
+        );
+      } else {
+        await client.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2',
+          [req.usuario.id, plataformaEpic.id]
+        );
+      }
+
+      if (!ehAdmin && classificacao.possesParaAtualizar.length > 0) {
+        const posseIds = classificacao.possesParaAtualizar.map((p) => p.posseId);
+        const idsExt = classificacao.possesParaAtualizar.map((p) => p.identificadorExterno);
+        const datasAq = classificacao.possesParaAtualizar.map((p) => p.dataAquisicao);
+        await client.query(
+          `UPDATE posses AS p
+           SET identificador_externo = COALESCE(p.identificador_externo, u.identificador_externo),
+               data_aquisicao = COALESCE(p.data_aquisicao, u.data_aquisicao)
+           FROM UNNEST($2::int[], $3::varchar[], $4::date[]) AS u(posse_id, identificador_externo, data_aquisicao)
+           WHERE p.id = u.posse_id
+             AND p.usuario_id = $1`,
+          [req.usuario.id, posseIds, idsExt, datasAq]
+        );
+      }
+
+      if (!ehAdmin && classificacao.possesParaCriar.length > 0) {
+        const jogoIdsCriar = classificacao.possesParaCriar.map((p) => p.jogoId);
+        const idsExtCriar = classificacao.possesParaCriar.map((p) => p.identificadorExterno);
+        const datasCriar = classificacao.possesParaCriar.map((p) => p.dataAquisicao);
+        const insertPossesRes = await client.query(
+          `INSERT INTO posses (usuario_id, jogo_id, plataforma_id, identificador_externo, data_aquisicao)
+           SELECT $1, u.jogo_id, $2, u.identificador_externo, u.data_aquisicao
+           FROM UNNEST($3::int[], $4::varchar[], $5::date[]) AS u(jogo_id, identificador_externo, data_aquisicao)
+           ON CONFLICT (usuario_id, jogo_id, plataforma_id) DO NOTHING
+           RETURNING jogo_id`,
+          [req.usuario.id, plataformaEpic.id, jogoIdsCriar, idsExtCriar, datasCriar]
+        );
+        const inseridosSet = new Set(insertPossesRes.rows.map((r) => Number(r.jogo_id)));
+        const conflitosConcorrentes = classificacao.possesParaCriar.length - inseridosSet.size;
+        if (conflitosConcorrentes > 0) {
+          jaPossuidos += conflitosConcorrentes;
+        }
+        jogosAdicionados = classificacao.possesParaCriar
+          .filter((p) => inseridosSet.has(p.jogoId))
+          .map((p) => ({ id: p.jogoId, titulo: p.titulo }))
+          .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR', { sensitivity: 'base' }));
+      }
+
+      if (classificacao.pendentesParaInserir.length > 0) {
+        const idsPendentes = classificacao.pendentesParaInserir.map((p) => p.identificadorExterno);
+        const titulosPendentes = classificacao.pendentesParaInserir.map((p) => p.titulo);
+        const capasPendentes = classificacao.pendentesParaInserir.map((p) => p.capa);
+        const datasPendentes = classificacao.pendentesParaInserir.map((p) => p.dataAquisicao);
+        const insertPendRes = await client.query(
+          `INSERT INTO importacoes_pendentes (usuario_id, plataforma_id, identificador_externo, titulo, capa, data_aquisicao)
+           SELECT $1, $2, u.identificador_externo, u.titulo, u.capa, u.data_aquisicao
+           FROM UNNEST($3::varchar[], $4::varchar[], $5::text[], $6::date[]) AS u(identificador_externo, titulo, capa, data_aquisicao)
+           ON CONFLICT (usuario_id, plataforma_id, titulo) DO NOTHING`,
+          [req.usuario.id, plataformaEpic.id, idsPendentes, titulosPendentes, capasPendentes, datasPendentes]
+        );
+        novosPendentes = insertPendRes.rowCount;
+      }
+
+      await client.query(
+        `INSERT INTO contas_plataforma (usuario_id, plataforma_id, identificador_externo, nome_exibicao, ultima_sincronizacao)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (usuario_id, plataforma_id)
+         DO UPDATE SET
+           identificador_externo = EXCLUDED.identificador_externo,
+           nome_exibicao = COALESCE(EXCLUDED.nome_exibicao, contas_plataforma.nome_exibicao),
+           ultima_sincronizacao = now()`,
+        [req.usuario.id, plataformaEpic.id, sessaoEpic.accountId, sessaoEpic.displayName || null]
+      );
+
+      const totalPendRes = await client.query(
+        'SELECT count(*)::int AS total FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL',
+        [req.usuario.id]
+      );
+      const totalPendentesUsuario = totalPendRes.rows[0].total;
+
+      await client.query('COMMIT');
+      res.locals.totalPendentesUsuario = totalPendentesUsuario;
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    res.status(200).json({
+      total_epic: bibliotecaEpic.jogosEpic.length,
+      itens_ignorados: bibliotecaEpic.itensIgnorados,
+      ja_possuidos: jaPossuidos,
+      datas_preenchidas: classificacao.datasPreenchidas,
+      ...(ehAdmin ? { ja_no_catalogo: classificacao.jaNoCatalogo } : {}),
+      adicionados_automaticamente: jogosAdicionados.length,
+      novos_pendentes: novosPendentes,
+      total_pendentes: res.locals.totalPendentesUsuario ?? novosPendentes,
+      jogos_adicionados: jogosAdicionados,
+      conta: {
+        identificador_externo: sessaoEpic.accountId,
+        nome_exibicao: sessaoEpic.displayName || null,
+      },
+    });
+  } catch (err) {
+    if (err && err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    console.error('Erro ao importar da Epic Games:', err);
+    res.status(500).json({ error: 'Erro ao importar da Epic Games.' });
+  } finally {
+    if (sessaoEpic && sessaoEpic.accessToken) {
+      await encerrarSessaoEpic(sessaoEpic.accessToken, { tokenType: sessaoEpic.tokenType });
+      sessaoEpic = null;
+    }
     importacoesEmAndamento.delete(req.usuario.id);
   }
 });
@@ -2077,11 +2345,39 @@ app.patch('/importacoes-pendentes/:id', autenticar, async (req, res) => {
       return res.status(200).json({ id: pendente.id, jogo_id, modo_catalogo: true });
     }
 
+    // Se o usuário já tinha posse manual/legada nessa plataforma sem identificador_externo
+    // (ex.: ~461 posses legadas da EPIC com título divergente na loja), vincula o ID externo
+    // e completa data_aquisicao (apenas se vazia) em vez de falhar com 409.
+    const posseExistenteRes = await client.query(
+      `SELECT id, identificador_externo
+       FROM posses
+       WHERE usuario_id = $1 AND jogo_id = $2 AND plataforma_id = $3
+       FOR UPDATE`,
+      [req.usuario.id, jogo_id, pendente.plataforma_id]
+    );
+    const posseExistente = posseExistenteRes.rows[0];
+    if (posseExistente) {
+      if (posseExistente.identificador_externo) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Você já tem esse jogo cadastrado nessa plataforma.' });
+      }
+      const updatePosseRes = await client.query(
+        `UPDATE posses
+         SET identificador_externo = $1,
+             data_aquisicao = COALESCE(data_aquisicao, $2)
+         WHERE id = $3
+         RETURNING *`,
+        [pendente.identificador_externo, pendente.data_aquisicao || null, posseExistente.id]
+      );
+      await client.query('COMMIT');
+      return res.status(200).json(updatePosseRes.rows[0]);
+    }
+
     const posseResult = await client.query(
-      `INSERT INTO posses (usuario_id, jogo_id, plataforma_id, identificador_externo)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO posses (usuario_id, jogo_id, plataforma_id, identificador_externo, data_aquisicao)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
-      [req.usuario.id, jogo_id, pendente.plataforma_id, pendente.identificador_externo]
+      [req.usuario.id, jogo_id, pendente.plataforma_id, pendente.identificador_externo, pendente.data_aquisicao || null]
     );
     await client.query('COMMIT');
     res.status(200).json(posseResult.rows[0]);
@@ -2118,14 +2414,35 @@ app.delete('/importacoes-pendentes/:id', autenticar, async (req, res) => {
   }
 });
 
-// Limpa tudo que sobrou na staging do usuário (resolvido ou não) — chamado
-// pelo frontend ao sair do modo importação. Não afeta o que já virou posse
-// (isso é permanente); reabrir depois é só rodar a sincronização de novo, que
-// já ignora o que já foi resolvido.
+// Limpa a staging de pendentes do usuário (todos ou filtrados por ?plataforma_id=).
+// Para admin, preserva registros já resolvidos (jogo_id IS NOT NULL) para lembrar
+// vínculos externos entre contas diferentes.
 app.delete('/importacoes-pendentes', autenticar, async (req, res) => {
+  const rawPlatId = req.query.plataforma_id;
+  let platIdFiltro = null;
+  if (rawPlatId !== undefined && rawPlatId !== '') {
+    const parsed = Number.parseInt(rawPlatId, 10);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return res.status(400).json({ error: 'plataforma_id inválido.' });
+    }
+    platIdFiltro = parsed;
+  }
+
   try {
     const ehAdmin = await verificarIsAdmin(req.usuario.id);
-    if (ehAdmin) {
+    if (platIdFiltro !== null) {
+      if (ehAdmin) {
+        await db.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2 AND jogo_id IS NULL',
+          [req.usuario.id, platIdFiltro]
+        );
+      } else {
+        await db.query(
+          'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2',
+          [req.usuario.id, platIdFiltro]
+        );
+      }
+    } else if (ehAdmin) {
       await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND jogo_id IS NULL', [req.usuario.id]);
     } else {
       await db.query('DELETE FROM importacoes_pendentes WHERE usuario_id = $1', [req.usuario.id]);
