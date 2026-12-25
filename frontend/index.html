@@ -841,34 +841,51 @@
       return null;
     }
 
-    function CapaImportacao({ item, alt, placeholder, hoverScale }) {
-      const [etapa, setEtapa] = useState('inicial');
-      const [ehHorizontalNatural, setEhHorizontalNatural] = useState(false);
-      const urlInicial = (item && item.capa) || '';
+    function normalizarUrlCapaFrontend(valor) {
+      if (typeof valor !== 'string') return '';
+      const limpa = valor.trim();
+      if (!limpa || limpa === '#N/A' || limpa === 'N/A' || limpa === '-') return '';
+      if (!/^https?:\/\//i.test(limpa) && !/^data:image\//i.test(limpa) && !/^\//.test(limpa)) return '';
+      return limpa;
+    }
+
+    // Componente universal de capa 3:4 do ZeraLogg (Biblioteca, Catálogo, Perfil,
+    // Página do Jogo, Pendentes de Importação e miniaturas dos modais):
+    // - Capas verticais 3:4 preenchem 100% com object-cover;
+    // - Capas horizontais (detectadas por padrão de URL ou proporção natural > 1.15)
+    //   são exibidas inteiras sem corte lateral (object-contain + fundo blur-md);
+    // - Ignora '#N/A'/strings inválidas e aplica cascata capa -> Steam header.jpg -> placeholder.
+    function CapaJogo({ src, item, alt, placeholder, hoverScale }) {
+      const placeholderEfetivo = placeholder || 'https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa';
+      const urlBruta = typeof src === 'string' ? src : ((item && item.capa) || '');
+      const urlInicial = normalizarUrlCapaFrontend(urlBruta);
       const identificador = (item && item.identificador_externo) || '';
+
+      const [etapa, setEtapa] = useState('inicial');
+      const [orientacaoMedida, setOrientacaoMedida] = useState(null);
 
       useEffect(() => {
         setEtapa('inicial');
-        setEhHorizontalNatural(false);
+        setOrientacaoMedida(null);
       }, [urlInicial, identificador]);
 
-      const urlHeaderFallback = obterSteamHeaderFallbackUrl(item);
-      let srcAtual = placeholder;
+      const urlHeaderFallback = item ? obterSteamHeaderFallbackUrl(item) : null;
+      let srcAtual = placeholderEfetivo;
       if (etapa === 'inicial') {
-        srcAtual = urlInicial || urlHeaderFallback || placeholder;
+        srcAtual = urlInicial || urlHeaderFallback || placeholderEfetivo;
       } else if (etapa === 'header') {
-        srcAtual = urlHeaderFallback || placeholder;
+        srcAtual = urlHeaderFallback || placeholderEfetivo;
       }
 
       const handleLoad = (e) => {
         const img = e && e.currentTarget;
-        if (img && img.naturalWidth && img.naturalHeight && img.naturalWidth > img.naturalHeight * 1.15) {
-          setEhHorizontalNatural(true);
+        if (img && img.naturalWidth && img.naturalHeight) {
+          setOrientacaoMedida(img.naturalWidth > img.naturalHeight * 1.15 ? 'horizontal' : 'vertical');
         }
       };
 
       const handleError = () => {
-        setEhHorizontalNatural(false);
+        setOrientacaoMedida(null);
         if (etapa === 'inicial') {
           if (urlHeaderFallback && urlHeaderFallback !== urlInicial) {
             setEtapa('header');
@@ -880,10 +897,11 @@
         }
       };
 
+      const ehHorizontal = orientacaoMedida === 'horizontal' || (orientacaoMedida === null && ehCapaHorizontalSteam(srcAtual));
       const usarModoSemCorte =
         etapa !== 'placeholder' &&
-        srcAtual !== placeholder &&
-        (ehCapaHorizontalSteam(srcAtual) || ehHorizontalNatural);
+        srcAtual !== placeholderEfetivo &&
+        ehHorizontal;
       const scaleClass = hoverScale ? 'transition-transform duration-500 group-hover:scale-105' : '';
 
       if (usarModoSemCorte) {
@@ -898,7 +916,7 @@
             <div className="absolute inset-0 bg-zl-bg/35 pointer-events-none"></div>
             <img
               src={srcAtual}
-              alt={alt}
+              alt={alt || ''}
               onLoad={handleLoad}
               onError={handleError}
               className={`relative w-full h-full object-contain drop-shadow-md ${scaleClass}`}
@@ -910,13 +928,15 @@
       return (
         <img
           src={srcAtual}
-          alt={alt}
+          alt={alt || ''}
           onLoad={handleLoad}
           onError={handleError}
           className={`w-full h-full object-cover ${scaleClass}`}
         />
       );
     }
+
+    const CapaImportacao = CapaJogo;
 
     // Decodifica o payload de um JWT sem verificar assinatura — só pra ler is_admin/
     // usuario_id no cliente. A verificação de verdade é sempre feita pelo backend.
@@ -1020,16 +1040,12 @@
       return (
         <div className="bg-zl-surface rounded-xl shadow-xl overflow-hidden flex flex-col justify-between transform hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 group h-full border border-white/10 hover:border-zl-brand/50">
           <div className="relative overflow-hidden aspect-[3/4]">
-            {modoImportacao ? (
-              <CapaImportacao
-                item={jogo}
-                alt={jogo.titulo}
-                placeholder="https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa"
-                hoverScale={true}
-              />
-            ) : (
-              <img src={jogo.capa} alt={jogo.titulo} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" onError={(e) => { e.target.onerror = null; e.target.src='https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa'; }} />
-            )}
+            <CapaJogo
+              item={jogo}
+              alt={jogo.titulo}
+              placeholder="https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa"
+              hoverScale={true}
+            />
             <div className="absolute inset-0 bg-gradient-to-t from-zl-bg via-transparent to-transparent opacity-65 pointer-events-none"></div>
 
             {/* Topo Esquerdo: na fila de importação exibe selo da loja; na biblioteca exibe status/conclusão (Yamtrack) */}
@@ -1631,7 +1647,7 @@
                     <input name="capa" value={formData.capa} onChange={handleChange} className="flex-grow p-2.5 bg-zl-bg rounded-lg border border-white/15 focus:border-zl-brand outline-none text-zl-text" />
                     {capaAtualTrim && (
                       <div className="w-12 h-16 bg-black rounded overflow-hidden flex-shrink-0 border border-white/15">
-                        <img key={capaAtualTrim} src={capaAtualTrim} alt="Preview da capa" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
+                        <CapaJogo src={capaAtualTrim} alt="Preview da capa" placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?" />
                       </div>
                     )}
                   </div>
@@ -1983,7 +1999,9 @@
                       : 'bg-zl-bg hover:bg-white/10 border-white/10'
                   }`}
                 >
-                  <img src={j.capa} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
+                  <div className="w-10 h-14 rounded overflow-hidden flex-shrink-0 bg-zl-bg">
+                    <CapaJogo item={j} alt={j.titulo} placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?" />
+                  </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm text-zl-text truncate">{j.titulo}</span>
@@ -2399,7 +2417,9 @@
           >
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10">
               <div className="flex items-center gap-3 min-w-0">
-                <img src={jogo.capa} alt={jogo.titulo} className="w-10 h-14 object-cover rounded flex-shrink-0" onError={capaFallback} />
+                <div className="w-10 h-14 rounded overflow-hidden flex-shrink-0 bg-zl-bg">
+                  <CapaJogo item={jogo} alt={jogo.titulo} placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?" />
+                </div>
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-lg font-bold text-zl-text truncate">{jogo.titulo}</h2>
                   <p className="text-xs text-zl-muted truncate">
@@ -2648,7 +2668,9 @@
               ) : (
                 <form onSubmit={handleAdicionar} id="posse-form" className="space-y-4">
                   <div className="flex gap-3 items-center bg-zl-bg border border-white/10 rounded-lg p-3">
-                    <img src={selectedJogo.capa} className="w-12 h-16 object-cover rounded flex-shrink-0" onError={capaFallback} />
+                    <div className="w-12 h-16 rounded overflow-hidden flex-shrink-0 bg-zl-bg">
+                      <CapaJogo item={selectedJogo} alt={selectedJogo.titulo} placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?" />
+                    </div>
                     <div className="min-w-0">
                       <div className="font-bold text-zl-text text-sm">{selectedJogo.titulo}</div>
                       <div className="text-xs text-zl-muted">{selectedJogo.lancamento ? new Date(selectedJogo.lancamento).getFullYear() : ''}</div>
@@ -3585,7 +3607,9 @@
             >
               <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-white/10">
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <img src={capaExibida} alt={tituloExibido} className="w-12 h-16 object-cover rounded-lg flex-shrink-0 border border-white/10" onError={capaFallback} />
+                  <div className="w-12 h-16 rounded-lg overflow-hidden flex-shrink-0 border border-white/10 bg-zl-bg">
+                    <CapaJogo src={capaExibida} alt={tituloExibido} placeholder="https://placehold.co/100x140/1C1929/F8FAFC?text=?" />
+                  </div>
                   <div className="min-w-0">
                     <h2 className="text-lg sm:text-xl font-bold text-zl-text truncate">{tituloExibido}</h2>
                     <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-zl-muted">
@@ -4044,10 +4068,13 @@
                       : `Importação concluída — ${resultadoAtivo.total_epic} jogo(s) base encontrado(s) na EPIC`}
                   </div>
 
-                  {abaAtiva === 'epic' && (Number(resultadoAtivo.itens_ignorados || 0) > 0 || Number(resultadoAtivo.datas_preenchidas || 0) > 0) && (
+                  {abaAtiva === 'epic' && (Number(resultadoAtivo.itens_ignorados || 0) > 0 || Number(resultadoAtivo.datas_preenchidas || 0) > 0 || Number(resultadoAtivo.capas_atualizadas || 0) > 0) && (
                     <div className="text-xs text-zl-muted space-y-0.5">
                       {Number(resultadoAtivo.itens_ignorados || 0) > 0 && (
                         <div>• {resultadoAtivo.itens_ignorados} DLC(s), extra(s) digital(is) ou item(ns) técnico(s) ignorado(s).</div>
+                      )}
+                      {Number(resultadoAtivo.capas_atualizadas || 0) > 0 && (
+                        <div>• Capa vertical oficial aplicada em {resultadoAtivo.capas_atualizadas} jogo(s) do catálogo.</div>
                       )}
                       {!isAdmin && Number(resultadoAtivo.datas_preenchidas || 0) > 0 && (
                         <div>• Data de aquisição preenchida em {resultadoAtivo.datas_preenchidas} jogo(s) já existente(s) na sua biblioteca EPIC.</div>
@@ -4923,8 +4950,10 @@
               isAdmin={isAdmin}
               onClose={() => setIsImportarSteamOpen(false)}
               onImportado={(dados) => {
-                if (!isAdmin && dados && (dados.adicionados_automaticamente > 0 || dados.datas_preenchidas > 0)) {
+                if (!isAdmin && dados && (dados.adicionados_automaticamente > 0 || dados.datas_preenchidas > 0 || dados.capas_atualizadas > 0)) {
                   fetchBiblioteca(true);
+                } else if (isAdmin && modo === 'catalogo' && dados && dados.capas_atualizadas > 0) {
+                  fetchCatalogo(true);
                 }
                 if (dados && typeof dados.total_pendentes !== 'undefined') {
                   reqPendentesSeqRef.current += 1;
@@ -6844,12 +6873,13 @@
 
           <section className="bg-zl-surface border border-white/10 rounded-2xl p-5 sm:p-6 mb-8 shadow-xl">
             <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
-              <img
-                src={jogo.capa}
-                alt={jogo.titulo}
-                className="w-36 sm:w-44 aspect-[3/4] object-cover rounded-xl shadow-2xl border border-white/15 flex-shrink-0"
-                onError={(e) => { e.target.onerror = null; e.target.src = 'https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa'; }}
-              />
+              <div className="w-36 sm:w-44 aspect-[3/4] rounded-xl overflow-hidden shadow-2xl border border-white/15 flex-shrink-0 bg-zl-bg">
+                <CapaJogo
+                  item={jogo}
+                  alt={jogo.titulo}
+                  placeholder="https://placehold.co/600x800/1C1929/F8FAFC?text=Sem+Capa"
+                />
+              </div>
               <div className="flex-grow min-w-0 text-center sm:text-left space-y-3">
                 <div>
                   <h1 className="text-2xl sm:text-3xl font-bold text-zl-text leading-tight">{jogo.titulo}</h1>

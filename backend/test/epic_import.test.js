@@ -11,6 +11,7 @@ const {
   extrairAuthorizationCodeEpic,
   normalizarDataIsoEpic,
   extrairCapaCatalogoEpic,
+  deveSubstituirCapaPorVerticalEpic,
   avaliarItemCatalogoEpic,
 } = require('../epic-import');
 
@@ -103,7 +104,31 @@ test('normalizarDataIsoEpic, extrairCapaCatalogoEpic e avaliarItemCatalogoEpic f
     ehJogoBase: true,
     titulo: 'Control',
     capa: 'https://cdn1.epicgames.com/control-tall.jpg',
+    capaVertical: 'https://cdn1.epicgames.com/control-tall.jpg',
   });
+
+  // Jogo base só com capa horizontal -> capaVertical fica null
+  const baseSoWide = avaliarItemCatalogoEpic({
+    title: 'Old Game',
+    categories: [{ path: 'games' }],
+    keyImages: [{ type: 'OfferImageWide', url: 'https://cdn1.epicgames.com/old-1920x1080.jpg' }],
+  });
+  assert.equal(baseSoWide.capa, 'https://cdn1.epicgames.com/old-1920x1080.jpg');
+  assert.equal(baseSoWide.capaVertical, null);
+
+  // Critério de auto-cura de capas
+  const verticalEpic = 'https://cdn1.epicgames.com/spt-assets/game-tall.jpg';
+  assert.equal(deveSubstituirCapaPorVerticalEpic('', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('#N/A', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://media.rawg.io/media/games/abc.jpg', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://assets.nintendo.com/image/upload/c_fill,w_1200/switch.jpg', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://encrypted-tbn0.gstatic.com/images?q=tbn:123', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://cdn1.epicgames.com/offer/EGS_Game_S5-1920x1080-abc.jpg', verticalEpic), true);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://cdn.akamai.steamstatic.com/steam/apps/10/header.jpg', verticalEpic), true);
+  // Preserva IGDB, HLTB e Steam vertical 600x900
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://images.igdb.com/igdb/image/upload/t_original/co123.jpg', verticalEpic), false);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://howlongtobeat.com/games/123_Game.jpg', verticalEpic), false);
+  assert.equal(deveSubstituirCapaPorVerticalEpic('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg', verticalEpic), false);
 
   // DLC com mainGameItem -> descartado
   assert.equal(
@@ -181,8 +206,12 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
   const epicPlatId = platRes.rows[0].id;
   const steamPlatId = await app.criarPlataforma('Steam');
 
-  // 1) Posse legada na EPIC sem identificador_externo e sem data_aquisicao -> deve ganhar ID + data_aquisicao
+  // 1) Posse legada na EPIC sem identificador_externo, sem data_aquisicao e com banner horizontal antigo -> deve ganhar ID + data_aquisicao + capa vertical!
   const jLegadoSemData = await app.criarJogo('Alan Wake Remastered');
+  await app.pool.query(
+    "UPDATE jogos SET capa = 'https://cdn1.epicgames.com/offer/EGS_AlanWake_1920x1080.jpg' WHERE id = $1",
+    [jLegadoSemData]
+  );
   const posseLegadaSemDataId = (
     await app.pool.query(
       'INSERT INTO posses (usuario_id, jogo_id, plataforma_id) VALUES ($1, $2, $3) RETURNING id',
@@ -190,8 +219,12 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
     )
   ).rows[0].id;
 
-  // 2) Posse legada na EPIC com data_aquisicao editada manualmente -> deve ganhar ID mas PRESERVAR data manual
+  // 2) Posse legada na EPIC com data_aquisicao manual e capa IGDB curada -> deve ganhar ID mas PRESERVAR data manual e capa IGDB!
   const jLegadoDataManual = await app.criarJogo('Subnautica');
+  await app.pool.query(
+    "UPDATE jogos SET capa = 'https://images.igdb.com/igdb/image/upload/t_original/co1sub.jpg' WHERE id = $1",
+    [jLegadoDataManual]
+  );
   const posseDataManualId = (
     await app.pool.query(
       "INSERT INTO posses (usuario_id, jogo_id, plataforma_id, data_aquisicao) VALUES ($1, $2, $3, '2018-12-14') RETURNING id",
@@ -209,9 +242,10 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
     [outro.id, jPorIdExterno, epicPlatId]
   );
 
-  // 5) Posse legada com título diferente da loja ('Tomb Raider GOTY' vs 'Tomb Raider GAME OF THE YEAR EDITION')
-  //    -> cairá nos pendentes e ao resolver via PATCH deve vincular na posse legada sem erro 409!
+  // 5) Posse legada com título diferente da loja ('Tomb Raider GOTY' vs 'Tomb Raider GAME OF THE YEAR EDITION') e capa '#N/A'
+  //    -> cairá nos pendentes e ao resolver via PATCH deve vincular na posse legada sem erro 409 e curar a capa para vertical!
   const jTombLegado = await app.criarJogo('Tomb Raider GOTY');
+  await app.pool.query("UPDATE jogos SET capa = '#N/A' WHERE id = $1", [jTombLegado]);
   const posseTombLegadaId = (
     await app.pool.query(
       'INSERT INTO posses (usuario_id, jogo_id, plataforma_id) VALUES ($1, $2, $3) RETURNING id',
@@ -349,6 +383,7 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
           id: 'cid_subnautica',
           title: 'Subnautica',
           categories: [{ path: 'games' }],
+          keyImages: [{ type: 'DieselGameBoxTall', url: 'https://cdn1.epicgames.com/sub-tall.jpg' }],
         },
         cid_death: {
           id: 'cid_death',
@@ -431,6 +466,12 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
     assert.equal(body.itens_ignorados, 4); // ue + PRIVATE + DLC + OST
     assert.equal(body.ja_possuidos, 2); // Alan Wake Remastered + Subnautica
     assert.equal(body.datas_preenchidas, 1); // Só Alan Wake (Subnautica preservou manual!)
+    assert.equal(body.capas_atualizadas, 1); // Alan Wake trocou 1920x1080 por tall (Subnautica preservou IGDB!)
+
+    const capaAlanDb = (await app.pool.query('SELECT capa FROM jogos WHERE id = $1', [jLegadoSemData])).rows[0].capa;
+    assert.equal(capaAlanDb, 'https://cdn1.epicgames.com/alan-tall.jpg');
+    const capaSubDb = (await app.pool.query('SELECT capa FROM jogos WHERE id = $1', [jLegadoDataManual])).rows[0].capa;
+    assert.equal(capaSubDb, 'https://images.igdb.com/igdb/image/upload/t_original/co1sub.jpg');
     assert.equal(body.adicionados_automaticamente, 2); // Death Stranding (Nível 1) + Sifu (cid_conhecido)
     assert.equal(body.novos_pendentes, 2); // Tomb Raider GAME OF THE YEAR EDITION + Jogo Exclusivo Epic Novo
     assert.equal(body.total_pendentes, 3); // 2 novos da EPIC + 1 da Steam preservado!
@@ -487,6 +528,8 @@ test('POST /contas-plataforma/epic/importar pagina biblioteca, filtra extras, fa
     const posseTombCheck = (await app.pool.query('SELECT identificador_externo, data_aquisicao::text FROM posses WHERE id = $1', [posseTombLegadaId])).rows[0];
     assert.equal(posseTombCheck.identificador_externo, 'cid_tomb_goty');
     assert.equal(posseTombCheck.data_aquisicao, '2021-12-30');
+    const capaTombDb = (await app.pool.query('SELECT capa FROM jogos WHERE id = $1', [jTombLegado])).rows[0].capa;
+    assert.equal(capaTombDb, 'https://cdn1.epicgames.com/tomb-tall.jpg');
 
     // Resolver pendInedito contra jogo recém-criado propaga data_aquisicao para a nova posse
     const novoJogoId = await app.criarJogo('Jogo Exclusivo Epic Novo');

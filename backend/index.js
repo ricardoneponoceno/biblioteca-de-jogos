@@ -19,6 +19,8 @@ const {
   consultarBibliotecaEpic,
   construirIndiceCatalogoEpic,
   classificarJogosEpic,
+  ehUrlCapaVerticalEpicConfirmada,
+  deveSubstituirCapaPorVerticalEpic,
 } = require('./epic-import');
 const { buscarTitulosNoCatalogo } = require('./busca-titulo');
 
@@ -2126,7 +2128,7 @@ app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
     const bibliotecaEpic = await consultarBibliotecaEpic(sessaoEpic);
 
     const consultasLeitura = [
-      db.query('SELECT id, titulo FROM jogos'),
+      db.query('SELECT id, titulo, capa FROM jogos'),
       db.query(
         `SELECT DISTINCT identificador_externo, jogo_id
          FROM posses
@@ -2151,6 +2153,10 @@ app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
 
     const [jogosCatalogoRes, vinculosIdRes, possesUsuarioRes] = await Promise.all(consultasLeitura);
 
+    const capaAtualPorJogoId = new Map(
+      jogosCatalogoRes.rows.map((r) => [Number(r.id), r.capa])
+    );
+
     const indice = construirIndiceCatalogoEpic({
       jogos: jogosCatalogoRes.rows,
       vinculosAppId: vinculosIdRes.rows,
@@ -2159,6 +2165,7 @@ app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
     const classificacao = classificarJogosEpic({
       jogosEpic: bibliotecaEpic.jogosEpic,
       indice,
+      capaAtualPorJogoId,
       ehAdmin,
       possesUsuarioNaEpic: possesUsuarioRes ? possesUsuarioRes.rows : [],
     });
@@ -2180,6 +2187,18 @@ app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
         await client.query(
           'DELETE FROM importacoes_pendentes WHERE usuario_id = $1 AND plataforma_id = $2',
           [req.usuario.id, plataformaEpic.id]
+        );
+      }
+
+      if (classificacao.capasCatalogoParaAtualizar && classificacao.capasCatalogoParaAtualizar.length > 0) {
+        const idsJogosCapa = classificacao.capasCatalogoParaAtualizar.map((c) => c.jogoId);
+        const urlsCapasNovas = classificacao.capasCatalogoParaAtualizar.map((c) => c.capa);
+        await client.query(
+          `UPDATE jogos AS j
+           SET capa = u.capa
+           FROM UNNEST($1::int[], $2::text[]) AS u(jogo_id, capa)
+           WHERE j.id = u.jogo_id`,
+          [idsJogosCapa, urlsCapasNovas]
         );
       }
 
@@ -2262,11 +2281,16 @@ app.post('/contas-plataforma/epic/importar', autenticar, async (req, res) => {
       client.release();
     }
 
+    const capasAtualizadas = classificacao.capasCatalogoParaAtualizar
+      ? classificacao.capasCatalogoParaAtualizar.length
+      : 0;
+
     res.status(200).json({
       total_epic: bibliotecaEpic.jogosEpic.length,
       itens_ignorados: bibliotecaEpic.itensIgnorados,
       ja_possuidos: jaPossuidos,
       datas_preenchidas: classificacao.datasPreenchidas,
+      capas_atualizadas: capasAtualizadas,
       ...(ehAdmin ? { ja_no_catalogo: classificacao.jaNoCatalogo } : {}),
       adicionados_automaticamente: jogosAdicionados.length,
       novos_pendentes: novosPendentes,
@@ -2323,7 +2347,11 @@ app.patch('/importacoes-pendentes/:id', autenticar, async (req, res) => {
   try {
     await client.query('BEGIN');
     const pendenteResult = await client.query(
-      'SELECT * FROM importacoes_pendentes WHERE id = $1 AND usuario_id = $2 FOR UPDATE',
+      `SELECT ip.*, p.nome AS plataforma_nome
+       FROM importacoes_pendentes ip
+       JOIN plataformas p ON p.id = ip.plataforma_id
+       WHERE ip.id = $1 AND ip.usuario_id = $2
+       FOR UPDATE OF ip`,
       [id, req.usuario.id]
     );
     const pendente = pendenteResult.rows[0];
@@ -2337,6 +2365,20 @@ app.patch('/importacoes-pendentes/:id', autenticar, async (req, res) => {
     }
 
     const ehAdmin = await verificarIsAdmin(req.usuario.id);
+
+    // Auto-cura segura de capa ao vincular manualmente um pendente da EPIC com capa vertical confirmada
+    if (
+      pendente.plataforma_nome &&
+      pendente.plataforma_nome.toLowerCase() === 'epic' &&
+      pendente.capa &&
+      ehUrlCapaVerticalEpicConfirmada(pendente.capa)
+    ) {
+      const jogoAlvoRes = await client.query('SELECT id, capa FROM jogos WHERE id = $1 FOR UPDATE', [jogo_id]);
+      const jogoAlvo = jogoAlvoRes.rows[0];
+      if (jogoAlvo && deveSubstituirCapaPorVerticalEpic(jogoAlvo.capa, pendente.capa)) {
+        await client.query('UPDATE jogos SET capa = $1 WHERE id = $2', [pendente.capa, jogo_id]);
+      }
+    }
 
     await client.query('UPDATE importacoes_pendentes SET jogo_id = $1, resolvido_em = now() WHERE id = $2', [jogo_id, id]);
 

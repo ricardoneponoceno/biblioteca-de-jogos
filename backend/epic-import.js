@@ -32,13 +32,100 @@ const TIPOS_CAPA_PRIORIDADE = [
   'DieselStoreFrontTall',
   'Portrait',
   'VaultClosed',
+  'CodeRedemption_340x440',
   'DieselGameBox',
   'OfferImageWide',
   'DieselStoreFrontWide',
   'Featured',
   'Thumbnail',
-  'CodeRedemption_340x440',
 ];
+
+const TIPOS_CAPA_VERTICAIS = new Set([
+  'dieselgameboxtall',
+  'offerimagetall',
+  'dieselstorefronttall',
+  'portrait',
+  'vaultclosed',
+  'coderedemption_340x440',
+]);
+
+const URL_DIMENSAO_HORIZONTAL_RE = /(?:^|[-_/])(1920x1080|2560x1440|1280x720|3840x2160|1600x900)(?:[-_.?]|$)/i;
+
+// Padrões de fontes/URLs comprovadamente verticais que NUNCA devem ser sobrescritos na auto-cura
+const FONTE_CAPA_VERTICAL_CURADA_RE = new RegExp(
+  '(?:' +
+    'images\\.igdb\\.com/' +
+    '|howlongtobeat\\.com/' +
+    '|(?:steamstatic\\.com|akamaihd\\.net)/.*(?:library_600x900|library_capsule)' +
+    ')',
+  'i'
+);
+
+// Padrões de capas horizontais/thumbnails ruins elegíveis para substituição por capa vertical 3:4 oficial da Epic
+const FONTE_CAPA_SUBSTITUIVEL_RE = new RegExp(
+  '(?:' +
+    'media\\.rawg\\.io/' +
+    '|encrypted-tbn\\d*\\.gstatic\\.com/' +
+    '|assets\\.nintendo\\.com/image/upload/' +
+    '|upload\\.wikimedia\\.org/' +
+    '|metacritic\\.com/' +
+    '|(?:steamstatic\\.com|akamaihd\\.net)/.*/(?:header(?:_2x)?|capsule_\\d+x\\d+(?:_2x)?)\\.' +
+    '|(?:epicgames\\.com|unrealengine\\.com)/.*(?:/salesEvent/|-s1-|offerimagewide|dieselgamebox(?!tall))' +
+    '|(?:^|[-_/])(?:1920x1080|2560x1440|1280x720|3840x2160|1600x900)(?:[-_.?]|$)' +
+    ')',
+  'i'
+);
+
+// Registro em memória de URLs confirmadas como verticais pela API de catálogo da Epic
+const urlsCapasVerticaisEpic = new Set();
+const MAX_URLS_VERTICAIS_MEM = 10000;
+
+function registrarUrlCapaVerticalEpic(url) {
+  if (!url || typeof url !== 'string') return;
+  if (urlsCapasVerticaisEpic.size >= MAX_URLS_VERTICAIS_MEM && !urlsCapasVerticaisEpic.has(url)) {
+    const primeira = urlsCapasVerticaisEpic.values().next().value;
+    if (primeira !== undefined) urlsCapasVerticaisEpic.delete(primeira);
+  }
+  urlsCapasVerticaisEpic.add(url);
+}
+
+function ehUrlCapaVerticalEpicConfirmada(url) {
+  if (!url || typeof url !== 'string') return false;
+  const limpa = url.trim();
+  if (!/^https?:\/\//i.test(limpa)) return false;
+  if (URL_DIMENSAO_HORIZONTAL_RE.test(limpa)) return false;
+  if (urlsCapasVerticaisEpic.has(limpa)) return true;
+  if (/(?:epicgames\.com|unrealengine\.com)/i.test(limpa)) {
+    if (/(?:\/salesEvent\/|-s1-|offerimagewide)/i.test(limpa)) return false;
+    if (/(?:1200x1600|600x800|800x1200|-s2-|tall)/i.test(limpa)) return true;
+  }
+  return false;
+}
+
+/**
+ * Avalia se `capaAtual` do catálogo global deve ser substituída por uma `novaCapaVertical`
+ * (comprovadamente vertical 3:4) vinda da Epic:
+ * - Substitui capas vazias, '#N/A' ou não-HTTP/DataURL;
+ * - Preserva capas verticais curadas (IGDB, HLTB, Steam library_600x900/library_capsule e URLs customizadas);
+ * - Substitui banners horizontais e thumbnails de baixa resolução (RAWG 16:9, Nintendo Switch 16:9,
+ *   gstatic, Wikipedia, Metacritic, Steam header.jpg e banners 1920x1080/2560x1440/salesEvent da Epic).
+ */
+function deveSubstituirCapaPorVerticalEpic(capaAtual, novaCapaVertical) {
+  if (typeof novaCapaVertical !== 'string' || !novaCapaVertical.trim()) return false;
+  const nova = novaCapaVertical.trim();
+  if (!/^https?:\/\//i.test(nova) || URL_DIMENSAO_HORIZONTAL_RE.test(nova)) return false;
+
+  if (typeof capaAtual !== 'string') return true;
+  const atual = capaAtual.trim();
+  if (!atual || atual === '#N/A' || atual === 'N/A' || atual === '-') return true;
+  if (!/^https?:\/\//i.test(atual) && !/^data:image\//i.test(atual)) return true;
+  if (atual === nova) return false;
+
+  if (FONTE_CAPA_VERTICAL_CURADA_RE.test(atual)) return false;
+  if (FONTE_CAPA_SUBSTITUIVEL_RE.test(atual)) return true;
+
+  return false;
+}
 
 const TIPOS_CAPA_IGNORADOS = new Set([
   'dieselgameboxlogo',
@@ -79,6 +166,7 @@ const cacheCatalogoEpic = new Map();
 
 function limparCacheCatalogoEpic() {
   cacheCatalogoEpic.clear();
+  urlsCapasVerticaisEpic.clear();
 }
 
 function lerCacheCatalogo(chave, agora = Date.now()) {
@@ -374,12 +462,13 @@ async function encerrarSessaoEpic(
 }
 
 /**
- * Seleciona a melhor imagem de capa a partir de `keyImages` do catálogo da Epic:
- * prioriza artes verticais (DieselGameBoxTall / OfferImageTall) e cai para horizontais
- * (DieselGameBox / OfferImageWide), nunca selecionando logos transparentes.
+ * Seleciona a melhor imagem de capa a partir de `keyImages` do catálogo da Epic
+ * e informa se ela é comprovadamente vertical (`ehVertical: true`).
  */
-function extrairCapaCatalogoEpic(keyImages) {
-  if (!Array.isArray(keyImages) || keyImages.length === 0) return null;
+function extrairCapaDetalhadaCatalogoEpic(keyImages) {
+  if (!Array.isArray(keyImages) || keyImages.length === 0) {
+    return { url: null, ehVertical: false };
+  }
 
   const validas = [];
   for (const img of keyImages) {
@@ -387,18 +476,36 @@ function extrairCapaCatalogoEpic(keyImages) {
     const url = img.url.trim();
     if (!/^https?:\/\//i.test(url)) continue;
     const tipo = typeof img.type === 'string' ? img.type.trim() : '';
-    if (TIPOS_CAPA_IGNORADOS.has(tipo.toLowerCase())) continue;
-    validas.push({ tipo, tipoLower: tipo.toLowerCase(), url });
+    const tipoLower = tipo.toLowerCase();
+    if (TIPOS_CAPA_IGNORADOS.has(tipoLower)) continue;
+    validas.push({ tipo, tipoLower, url });
   }
-  if (validas.length === 0) return null;
+  if (validas.length === 0) {
+    return { url: null, ehVertical: false };
+  }
 
   for (const alvo of TIPOS_CAPA_PRIORIDADE) {
     const alvoLower = alvo.toLowerCase();
     const encontrada = validas.find((v) => v.tipoLower === alvoLower);
-    if (encontrada) return encontrada.url;
+    if (encontrada) {
+      const ehVertical =
+        TIPOS_CAPA_VERTICAIS.has(encontrada.tipoLower) &&
+        !URL_DIMENSAO_HORIZONTAL_RE.test(encontrada.url);
+      if (ehVertical) registrarUrlCapaVerticalEpic(encontrada.url);
+      return { url: encontrada.url, ehVertical };
+    }
   }
 
-  return validas[0].url;
+  return { url: validas[0].url, ehVertical: false };
+}
+
+/**
+ * Seleciona a melhor URL de capa a partir de `keyImages` do catálogo da Epic:
+ * prioriza artes verticais (DieselGameBoxTall / OfferImageTall) e cai para horizontais
+ * (DieselGameBox / OfferImageWide), nunca selecionando logos transparentes.
+ */
+function extrairCapaCatalogoEpic(keyImages) {
+  return extrairCapaDetalhadaCatalogoEpic(keyImages).url;
 }
 
 /**
@@ -441,10 +548,13 @@ function avaliarItemCatalogoEpic(catalogItem) {
     return { ehJogoBase: false, motivo: 'sem_categoria_jogo' };
   }
 
+  const capaDetalhada = extrairCapaDetalhadaCatalogoEpic(catalogItem.keyImages);
+
   return {
     ehJogoBase: true,
     titulo,
-    capa: extrairCapaCatalogoEpic(catalogItem.keyImages),
+    capa: capaDetalhada.url,
+    capaVertical: capaDetalhada.ehVertical ? capaDetalhada.url : null,
   };
 }
 
@@ -793,6 +903,7 @@ async function consultarBibliotecaEpic(
       appName: cand.appName || null,
       titulo: avaliado.titulo,
       capa: avaliado.capa || null,
+      capaVertical: avaliado.capaVertical || null,
       dataAquisicao: cand.dataAquisicao || null,
     });
   }
@@ -826,10 +937,25 @@ function normalizarPosseDataExistente(valor) {
 function classificarJogosEpic({
   jogosEpic = [],
   indice,
+  capaAtualPorJogoId = new Map(),
   ehAdmin = false,
   possesUsuarioNaEpic = [],
 } = {}) {
   const idsProcessados = new Set();
+  const capasCatalogoParaAtualizar = [];
+  const jogosComCapaAgendada = new Set();
+
+  const avaliarAutoCuraCapa = (jogoId, capaVerticalEpic) => {
+    if (!jogoId || !capaVerticalEpic || jogosComCapaAgendada.has(jogoId)) return;
+    const capaAtual = capaAtualPorJogoId instanceof Map ? capaAtualPorJogoId.get(Number(jogoId)) : undefined;
+    if (deveSubstituirCapaPorVerticalEpic(capaAtual, capaVerticalEpic)) {
+      jogosComCapaAgendada.add(Number(jogoId));
+      capasCatalogoParaAtualizar.push({
+        jogoId: Number(jogoId),
+        capa: capaVerticalEpic,
+      });
+    }
+  };
 
   if (ehAdmin) {
     let jaNoCatalogo = 0;
@@ -843,12 +969,17 @@ function classificarJogosEpic({
 
       const candidatosId = indice.candidatosPorAppId.get(idExt);
       if (candidatosId && candidatosId.size > 0) {
+        if (candidatosId.size === 1) {
+          const [unicoJogoId] = candidatosId;
+          avaliarAutoCuraCapa(unicoJogoId, jogo.capaVertical);
+        }
         jaNoCatalogo++;
         continue;
       }
 
       const match = resolverMatchCatalogoSteam(indice, idExt, jogo.titulo);
       if (match) {
+        avaliarAutoCuraCapa(match.jogo.id, jogo.capaVertical);
         jaNoCatalogo++;
         continue;
       }
@@ -865,6 +996,7 @@ function classificarJogosEpic({
       jaPossuidos: 0,
       jaNoCatalogo,
       datasPreenchidas: 0,
+      capasCatalogoParaAtualizar,
       possesParaAtualizar: [],
       possesParaCriar: [],
       pendentesParaInserir,
@@ -931,12 +1063,14 @@ function classificarJogosEpic({
     if (posseMesmoIdExt) {
       jaPossuidos++;
       agendarAtualizacaoPosseExistente(posseMesmoIdExt, idExt, dataIso);
+      avaliarAutoCuraCapa(posseMesmoIdExt.jogo_id, jogo.capaVertical);
       continue;
     }
 
     const match = resolverMatchCatalogoSteam(indice, idExt, jogo.titulo);
     if (match) {
       const jogoId = match.jogo.id;
+      avaliarAutoCuraCapa(jogoId, jogo.capaVertical);
       const posseExistente = possePorJogoId.get(jogoId);
       if (posseExistente) {
         jaPossuidos++;
@@ -972,6 +1106,7 @@ function classificarJogosEpic({
     jaPossuidos,
     jaNoCatalogo: 0,
     datasPreenchidas,
+    capasCatalogoParaAtualizar,
     possesParaAtualizar,
     possesParaCriar,
     pendentesParaInserir,
@@ -989,6 +1124,10 @@ module.exports = {
   autenticarCodigoEpic,
   encerrarSessaoEpic,
   extrairCapaCatalogoEpic,
+  extrairCapaDetalhadaCatalogoEpic,
+  registrarUrlCapaVerticalEpic,
+  ehUrlCapaVerticalEpicConfirmada,
+  deveSubstituirCapaPorVerticalEpic,
   avaliarItemCatalogoEpic,
   consultarBibliotecaEpic,
   construirIndiceCatalogoEpic: construirIndiceCatalogoSteam,
